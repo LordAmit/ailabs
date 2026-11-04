@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium } from 'playwright'
 import { SERVER_DIR } from '../src/config.js'
-import { close, jpegSize, render, FULL_WIDTH, FULL_HEIGHT, PREVIEW_WIDTH, PREVIEW_HEIGHT } from '../src/render.js'
+import { close, jpegSize, render, rendererStatus, FULL_WIDTH, FULL_HEIGHT, PREVIEW_WIDTH, PREVIEW_HEIGHT } from '../src/render.js'
 
 const chromiumInstalled = existsSync(chromium.executablePath())
 const skip = chromiumInstalled ? false : 'Chromium is not installed; run: npx playwright install chromium'
@@ -15,6 +16,7 @@ const config = {
   appDir: resolve(SERVER_DIR, '../quotemaker'),
   quotesDir,
   appUrl: null,
+  idleTimeoutSeconds: 120,
 }
 const fixedNow = new Date(2026, 9, 28, 12, 0, 0)
 
@@ -69,4 +71,41 @@ test('a missing app directory is reported with the config keys to set', async ()
     render({ text: 'x' }, { config: { ...config, appDir: '/nonexistent/dir' } }),
     /app_dir has no index\.html/,
   )
+})
+
+test('a render arms the idle timer and close() clears it and reports what it released', { skip }, async () => {
+  await render({ text: 'armed', preview: false }, { config })
+  assert.deepEqual(rendererStatus(), { browser: true, staticServer: true, idleTimer: true })
+  assert.deepEqual(await close(), { browser: true, staticServer: true })
+  assert.deepEqual(rendererStatus(), { browser: false, staticServer: false, idleTimer: false })
+  assert.deepEqual(await close(), { browser: false, staticServer: false })
+})
+
+test('a render after close() relaunches the browser and static server and succeeds', { skip }, async () => {
+  await render({ text: 'before', preview: false }, { config })
+  await close()
+  const result = await render({ text: 'after', filename: 'after-close', preview: false }, { config })
+  assert.equal(basename(result.path), 'after-close.jpg')
+  assert.deepEqual(jpegSize(readFileSync(result.path)), { width: FULL_WIDTH, height: FULL_HEIGHT })
+  assert.deepEqual(rendererStatus(), { browser: true, staticServer: true, idleTimer: true })
+})
+
+test('a failed render still arms the idle timer', { skip }, async () => {
+  await render({ text: 'open', preview: false }, { config })
+  await assert.rejects(render({ text: 'x' }, { config: { ...config, appDir: '/nonexistent/dir' } }))
+  assert.equal(rendererStatus().idleTimer, true)
+})
+
+test('idle_timeout_seconds = 0 leaves no timer armed', { skip }, async () => {
+  await render({ text: 'no timer', preview: false }, { config: { ...config, idleTimeoutSeconds: 0 } })
+  assert.deepEqual(rendererStatus(), { browser: true, staticServer: true, idleTimer: false })
+})
+
+test('when the idle timer fires the browser and static server are closed', { skip }, async () => {
+  // render() takes the timeout in seconds; a fraction keeps the wait short.
+  await render({ text: 'idle', preview: false }, { config: { ...config, idleTimeoutSeconds: 0.05 } })
+  assert.equal(rendererStatus().idleTimer, true)
+  const deadline = Date.now() + 5000
+  while (rendererStatus().browser && Date.now() < deadline) await sleep(10)
+  assert.deepEqual(rendererStatus(), { browser: false, staticServer: false, idleTimer: false })
 })

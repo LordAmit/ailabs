@@ -1,6 +1,8 @@
 // Renders quotes by driving the Quote Maker page in headless Chromium and
 // calling the page's own exportQuoteImage(), so the result is the same file a
-// browser download produces. Owns the static file server and the browser.
+// browser download produces. Owns the static file server and the browser, and
+// closes both after idleTimeoutSeconds without a render; the next render
+// starts them again.
 import { createServer } from 'node:http'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
@@ -39,6 +41,36 @@ const state = {
   staticUrl: null,
   browser: null,
   page: null,
+  idleTimer: null,
+}
+
+function clearIdleTimer() {
+  if (state.idleTimer) {
+    clearTimeout(state.idleTimer)
+    state.idleTimer = null
+  }
+}
+
+// Closes the renderer after `seconds` unless another render arrives first.
+// The timer is unref'd so it never keeps the process alive. 0 disables it.
+function armIdleTimer(seconds) {
+  clearIdleTimer()
+  if (!(seconds > 0)) return
+  state.idleTimer = setTimeout(() => {
+    state.idleTimer = null
+    close().catch(() => {})
+  }, seconds * 1000)
+  state.idleTimer.unref()
+}
+
+// Which parts of the renderer are currently held: the browser, the static
+// server, and a pending idle timer.
+export function rendererStatus() {
+  return {
+    browser: Boolean(state.browser),
+    staticServer: Boolean(state.staticServer),
+    idleTimer: Boolean(state.idleTimer),
+  }
 }
 
 // Serves `dir` on a loopback port chosen by the OS. Rejects paths that leave dir.
@@ -193,6 +225,16 @@ async function makePreview({ dataUrl, width, height }) {
 export async function render(input, options = {}) {
   const params = validateParams(input)
   const config = options.config || loadConfig()
+  // The idle timer must not fire while this render runs; it is re-armed after.
+  clearIdleTimer()
+  try {
+    return await renderWithPage(params, config, options)
+  } finally {
+    armIdleTimer(config.idleTimeoutSeconds)
+  }
+}
+
+async function renderWithPage(params, config, options) {
   const baseUrl = await ensureBaseUrl(config)
   const page = await ensurePage()
 
@@ -227,17 +269,19 @@ export async function render(input, options = {}) {
   return { path, width, height, overflow, fontsTimedOut, preview }
 }
 
+// Closes the browser and the static server and cancels the idle timer. The
+// state is cleared before anything is awaited, so a render that starts while
+// the browser is still shutting down launches a fresh one instead of reusing
+// the closing one. Resolves to which parts were actually released.
 export async function close() {
-  if (state.browser) {
-    const browser = state.browser
-    state.browser = null
-    state.page = null
-    await browser.close().catch(() => {})
-  }
-  if (state.staticServer) {
-    state.staticServer.close()
-    state.staticServer = null
-    state.staticDir = null
-    state.staticUrl = null
-  }
+  clearIdleTimer()
+  const { browser, staticServer } = state
+  state.browser = null
+  state.page = null
+  state.staticServer = null
+  state.staticDir = null
+  state.staticUrl = null
+  if (browser) await browser.close().catch(() => {})
+  if (staticServer) staticServer.close()
+  return { browser: Boolean(browser), staticServer: Boolean(staticServer) }
 }

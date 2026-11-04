@@ -19,6 +19,7 @@ npm test
 app_dir = "../quotemaker"   # folder with index.html, app.js, style.css
 quotes_dir = "quotes"       # where JPEGs go unless a call passes output_dir
 app_url = ""                # set to a URL to render that page instead of app_dir
+idle_timeout_seconds = 120  # close the browser after this many idle seconds; 0 disables
 ```
 
 Relative paths resolve against the folder that holds the file. The defaults work for a checkout where this folder sits next to `quotemaker`.
@@ -94,6 +95,10 @@ Prints the saved path and the overflow flag. Exits 1 with the message on an inva
 3. It measures overflow from the layout, then calls the page's `exportQuoteImage()` and writes the returned JPEG to disk. The preview is drawn from that image inside the page.
 
 Custom fonts uploaded in a browser live in that browser's storage and are not available here. The six built-in fonts are.
+
+## Idle shutdown
+
+Every Claude session starts this server at launch, and the headless Chromium holds about 260 MB once it has rendered. After `idle_timeout_seconds` without a render (default 120) the server closes the browser and the loopback static server. The MCP server process stays connected, and the next `render_quote` starts both again, which adds about a second to that call. Set the key to `0` to keep the browser open until the session ends.
 
 ## Troubleshooting
 

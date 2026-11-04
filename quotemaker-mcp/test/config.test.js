@@ -18,6 +18,7 @@ test('a missing config file yields the defaults resolved against its directory',
   assert.equal(config.appDir, resolve(dir, '../quotemaker'))
   assert.equal(config.quotesDir, resolve(dir, 'quotes'))
   assert.equal(config.appUrl, null)
+  assert.equal(config.idleTimeoutSeconds, 120)
 })
 
 test('relative paths resolve against the config file directory', () => {
@@ -54,4 +55,26 @@ test('keys missing from the file fall back to defaults', () => {
 test('a malformed file throws', () => {
   const { path } = tempConfig('app_dir = \n')
   assert.throws(() => loadConfig(path))
+})
+
+test('idle_timeout_seconds defaults to 120 when the key is missing', () => {
+  const { path } = tempConfig('app_url = "https://example.test/"\n')
+  assert.equal(loadConfig(path).idleTimeoutSeconds, 120)
+})
+
+test('an explicit idle_timeout_seconds is returned as given', () => {
+  const { path } = tempConfig('idle_timeout_seconds = 30\n')
+  assert.equal(loadConfig(path).idleTimeoutSeconds, 30)
+})
+
+test('idle_timeout_seconds = 0 is accepted and disables the timeout', () => {
+  const { path } = tempConfig('idle_timeout_seconds = 0\n')
+  assert.equal(loadConfig(path).idleTimeoutSeconds, 0)
+})
+
+test('a negative, fractional, or non-numeric idle_timeout_seconds is rejected', () => {
+  for (const value of ['-1', '1.5', '"120"', 'true']) {
+    const { path } = tempConfig(`idle_timeout_seconds = ${value}\n`)
+    assert.throws(() => loadConfig(path), /idle_timeout_seconds must be a non-negative integer/, value)
+  }
 })

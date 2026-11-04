@@ -66,6 +66,11 @@ quotes_dir = "quotes"
 # When set, the server opens this page instead of serving app_dir.
 # Example: "https://daspoi.github.io/quotemaker/"
 app_url = ""
+
+# Seconds without a render before the headless browser and the local static
+# server are closed to free memory. The next render starts them again.
+# 0 disables the idle shutdown.
+idle_timeout_seconds = 120
 ```
 
 Relative paths resolve against the directory that contains `config.toml`. The file ships with these defaults so a fresh clone next to the quotemaker folder works without edits.
@@ -117,7 +122,7 @@ No parameters. Returns the six built-in family names accepted by `hfont` and `bf
 3. The server waits for `data-ready="true"` on the root element and for network idle with a timeout, then calls the page's `exportQuoteImage()` through `page.evaluate`. That function runs html2canvas exactly as the download button does and resolves to a 1536x2048 JPEG data URL, which the server decodes and writes to disk.
 4. Overflow is measured in the page: the rendered content's bottom edge lies below the canvas's inner area or over the watermark.
 5. When `preview` is true, the page draws the exported image onto a 384x512 canvas and returns a second JPEG data URL. No image library runs on the Node side.
-6. The browser stays open between calls and closes when the server process exits.
+6. The browser and the static server stay open between calls. After `idle_timeout_seconds` without a render they are closed to free memory, and the next render starts them again; the server process itself keeps running. They also close when the server process exits.
 
 ## Code Style
 
@@ -142,8 +147,8 @@ Errors thrown to the MCP layer carry the offending parameter name in the message
 `node:test`, run with `npm test`. Tests are named by what they check.
 
 - `test/params.test.js`: hash building, color and range validation, font name acceptance, slug derivation. Pure, no browser.
-- `test/config.test.js`: defaults, relative path resolution, `app_url` override.
-- `test/render.test.js`: end-to-end render of a short quote asserts a 1536x2048 JPEG on disk and `overflow: false`; a render of a very long quote asserts `overflow: true`. Skipped with a message when Chromium is not installed.
+- `test/config.test.js`: defaults, relative path resolution, `app_url` override, `idle_timeout_seconds` validation.
+- `test/render.test.js`: end-to-end render of a short quote asserts a 1536x2048 JPEG on disk and `overflow: false`; a render of a very long quote asserts `overflow: true`; the idle timer is armed after a render, cleared by `close()`, and closes the browser when it fires; a render after `close()` succeeds. Skipped with a message when Chromium is not installed.
 - `test/server.test.js`: connects to `server.js` over stdio with the SDK client, lists the three tools, renders one quote and checks the preview image block, and checks that a bad parameter and an unknown tool return error results.
 
 Coverage target: every branch in `params.js` and `config.js`. The render test covers the happy path and the overflow path only.

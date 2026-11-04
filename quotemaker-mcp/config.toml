@@ -8,3 +8,8 @@ quotes_dir = "quotes"
 # When set, the server opens this page instead of serving app_dir.
 # Example: "https://daspoi.github.io/quotemaker/"
 app_url = ""
+
+# Seconds without a render before the headless browser and the local static
+# server are closed to free memory. The next render starts them again.
+# 0 disables the idle shutdown.
+idle_timeout_seconds = 120

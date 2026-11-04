@@ -73,3 +73,11 @@ Chosen: an invalid parameter returns an error naming it.
 Alternative: mirror the page, which ignores malformed values.
 
 Why: the page's caller is a person who sees the result. The server's caller is Claude, which needs to know a parameter was wrong to correct it.
+
+## 2026-11-04 Release the renderer on idle, keep the process alive
+
+Chosen: after `idle_timeout_seconds` without a render (default 120) the server closes headless Chromium and the loopback static server, and a `close_renderer` tool does the same on demand. The MCP server process stays connected, and the next render relaunches both.
+
+Alternatives: exit the whole process on idle and let the client restart it; launch a browser per render and close it afterwards; keep the browser open for the life of the session.
+
+Why: every Claude session starts this server at launch, and after one render the browser held about 260 MB until the session closed. The client owns the server's lifetime over stdio, so exiting on idle would read as a crash and the tools would disappear from the session. A browser per render costs about a second on every call, while an idle close costs that second only on the first render after a pause. The timer is unref'd and cleared inside `close()`, so it never keeps the process alive and a manual close leaves nothing pending.
