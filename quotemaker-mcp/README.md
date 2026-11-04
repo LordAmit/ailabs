@@ -76,6 +76,10 @@ Returns the four template ids with a short description of each background.
 
 Returns the six font family names accepted by `hfont` and `bfont`.
 
+### close_renderer
+
+No parameters. Closes the headless browser and the local static server to free memory and returns `renderer closed: browser and static server released`, or `renderer was already closed`. The MCP server stays connected, and the next `render_quote` starts both again. The same happens on its own after the idle timeout described below.
+
 ## Command line
 
 The same renderer from a shell, with the same parameter names as flags:

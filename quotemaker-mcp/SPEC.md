@@ -115,6 +115,10 @@ No parameters. Returns the four template ids with a one-line description of each
 
 No parameters. Returns the six built-in family names accepted by `hfont` and `bfont`.
 
+### close_renderer
+
+No parameters. Closes the headless browser and the local static server and returns a text block stating what was released: `renderer closed: browser and static server released`, or `renderer was already closed`. The server process stays connected; the next `render_quote` starts both again.
+
 ## Rendering
 
 1. On first use the server starts a static file server on a random loopback port for `app_dir`, unless `app_url` is set, and launches one headless Chromium that stays open for later calls.
@@ -149,7 +153,7 @@ Errors thrown to the MCP layer carry the offending parameter name in the message
 - `test/params.test.js`: hash building, color and range validation, font name acceptance, slug derivation. Pure, no browser.
 - `test/config.test.js`: defaults, relative path resolution, `app_url` override, `idle_timeout_seconds` validation.
 - `test/render.test.js`: end-to-end render of a short quote asserts a 1536x2048 JPEG on disk and `overflow: false`; a render of a very long quote asserts `overflow: true`; the idle timer is armed after a render, cleared by `close()`, and closes the browser when it fires; a render after `close()` succeeds. Skipped with a message when Chromium is not installed.
-- `test/server.test.js`: connects to `server.js` over stdio with the SDK client, lists the three tools, renders one quote and checks the preview image block, and checks that a bad parameter and an unknown tool return error results.
+- `test/server.test.js`: connects to `server.js` over stdio with the SDK client, lists the four tools, renders one quote and checks the preview image block, checks `close_renderer` in both states, and checks that a bad parameter and an unknown tool return error results.
 
 Coverage target: every branch in `params.js` and `config.js`. The render test covers the happy path and the overflow path only.
 
@@ -166,7 +170,7 @@ Coverage target: every branch in `params.js` and `config.js`. The render test co
 - A quote that does not fit the canvas returns `overflow: true`.
 - An invalid `bg`, color, or size returns an error naming the parameter.
 - `list_templates` and `list_fonts` return the ids and names the page accepts.
-- After `claude mcp add`, the three tools appear in a Claude Code session and work. The same command registered in Claude Desktop shows the preview inline.
+- After `claude mcp add`, the four tools appear in a Claude Code session and work. The same command registered in Claude Desktop shows the preview inline.
 - A second render completes in under four seconds on the development machine.
 - `npm test` passes.
 

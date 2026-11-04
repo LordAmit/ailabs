@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// MCP server over stdio. Exposes render_quote, list_templates, and list_fonts.
+// MCP server over stdio. Exposes render_quote, list_templates, list_fonts,
+// and close_renderer.
 // stdout is the protocol channel, so nothing here writes to it directly.
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
@@ -54,6 +55,13 @@ const TOOLS = [
     description: 'List the font family names accepted by render_quote for hfont and bfont.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
+  {
+    name: 'close_renderer',
+    description:
+      'Close the headless browser and local static server to free memory. ' +
+      'The next render_quote starts them again. The MCP server stays connected.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
 ]
 
 function text(value) {
@@ -66,6 +74,14 @@ async function callTool(name, args) {
       return { content: [text(TEMPLATES.map(t => `${t.id}: ${t.description}`).join('\n'))] }
     case 'list_fonts':
       return { content: [text(FONTS.join('\n'))] }
+    case 'close_renderer': {
+      const released = await close()
+      const parts = []
+      if (released.browser) parts.push('browser')
+      if (released.staticServer) parts.push('static server')
+      if (parts.length === 0) return { content: [text('renderer was already closed')] }
+      return { content: [text(`renderer closed: ${parts.join(' and ')} released`)] }
+    }
     case 'render_quote': {
       const result = await render(args || {})
       const lines = [
