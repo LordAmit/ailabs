@@ -1,0 +1,26 @@
+[package]
+name = "productivity-tracker"
+version = "0.1.0"
+edition = "2021"
+description = "Desktop version of Productivity Tracker, with an MCP server. Reads and writes the web app's JSON backups."
+license = "MIT"
+
+[[bin]]
+name = "productivity-tracker"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "0.37"
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+uuid = { version = "1", features = ["v4"] }
+chrono = "0.4"
+
+# Built for a small file: the app shows lists and timers, so size matters more than speed.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

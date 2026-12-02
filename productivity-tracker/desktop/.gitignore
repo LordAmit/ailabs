@@ -1,0 +1,14 @@
+/target
+
+# Craft Anything working files
+/agent-session.jsonl
+/build-activity.log
+/craft.json
+/feed.json
+/usage.json
+/investigation.cany
+/inbox/
+/capture/
+/checks/
+/pinned/
+/reference/
