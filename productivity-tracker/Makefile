@@ -4,9 +4,10 @@
 
 DEPLOY ?= ../../daspoi.github.io/productivity
 
-# Everything in this folder is the app except these.
+# Everything in this folder is the web app except these. desktop/ is the Rust desktop app (see desktop/README.md).
 EXCLUDES := --exclude .git --exclude .gitignore --exclude .DS_Store --exclude Makefile \
-            --exclude '*.md' --exclude tasks --exclude tests --exclude old.backup.pyserver
+            --exclude '*.md' --exclude tasks --exclude tests --exclude old.backup.pyserver \
+            --exclude desktop
 
 .PHONY: deploy check test serve
 

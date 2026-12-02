@@ -121,6 +121,7 @@ Frontend checks are manual: `tests/MANUAL.md`.
     TODO.md              deferred work
     tasks/               implementation plan and task status
     old.backup.pyserver/ the earlier Flask backend, archived; see its README
+    desktop/             the desktop app in Rust, with an MCP server; see desktop/README.md (not deployed)
 
 ## Archived server
 
