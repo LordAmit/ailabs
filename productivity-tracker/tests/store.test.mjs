@@ -500,3 +500,65 @@ test('remaining time is in seconds and a running record on the task does not cou
   const r = s.request('POST', 'api/timer/start', { project_id: p.id, task_id: t.id });
   assert.equal(r.planned_end, r.start + 15);
 });
+
+test('target day, deadline and category: create, update, clear, keep when absent', () => {
+  const s = fresh();
+  const p = s.request('POST', 'api/projects', { name: 'a' });
+  const plain = s.request('POST', 'api/tasks', { name: 'y', project_id: p.id });
+  assert.deepEqual([plain.target_day, plain.deadline, plain.category], [null, null, null], 'absent means none');
+  const t = s.request('POST', 'api/tasks', { name: 'x', project_id: p.id, target_day: '2026-12-14', deadline: '2026-12-18', category: 'urgent, important' });
+  assert.deepEqual([t.target_day, t.deadline, t.category], ['2026-12-14', '2026-12-18', 'urgent, important']);
+  const kept = s.request('PUT', `api/tasks/${t.id}`, { name: 'x2', estimate: 10 });
+  assert.deepEqual([kept.target_day, kept.deadline, kept.category], ['2026-12-14', '2026-12-18', 'urgent, important'], 'update without the fields keeps them');
+  const one = s.request('PUT', `api/tasks/${t.id}`, { deadline: '2027-01-05', category: 'not urgent, not important' });
+  assert.deepEqual([one.target_day, one.deadline, one.category], ['2026-12-14', '2027-01-05', 'not urgent, not important'], 'only the given fields change');
+  const cleared = s.request('PUT', `api/tasks/${t.id}`, { target_day: null, deadline: null, category: null });
+  assert.deepEqual([cleared.target_day, cleared.deadline, cleared.category], [null, null, null], 'null clears');
+  for (const c of ['urgent, important', 'important, not urgent', 'urgent, not important', 'not urgent, not important'])
+    assert.equal(s.request('PUT', `api/tasks/${t.id}`, { category: c }).category, c);
+  const st = s.request('GET', 'api/state');
+  assert.equal(st.tasks.find(x => x.id === t.id).category, 'not urgent, not important', 'state returns them');
+});
+
+test('a bad target day, deadline or category is refused and changes nothing', () => {
+  const s = fresh();
+  const p = s.request('POST', 'api/projects', { name: 'a' });
+  const t = s.request('POST', 'api/tasks', { name: 'x', project_id: p.id, target_day: '2026-12-14' });
+  const before = JSON.stringify(s.request('GET', 'api/export').tasks);
+  const bad = [
+    { target_day: '2026-02-30' }, { target_day: '2026-1-5' }, { target_day: '14/12/2026' }, { target_day: '' }, { target_day: 20261214 },
+    { deadline: '2026-13-01' }, { deadline: '2026-12-14T10:00' }, { deadline: true },
+    { category: 'urgent' }, { category: 'Urgent, important' }, { category: '' }, { category: 1 },
+  ];
+  for (const b of bad) {
+    expectStatus(() => s.request('POST', 'api/tasks', { name: 'z', project_id: p.id, ...b }), 400);
+    expectStatus(() => s.request('PUT', `api/tasks/${t.id}`, { name: 'renamed', completed: true, ...b }), 400);
+  }
+  assert.equal(JSON.stringify(s.request('GET', 'api/export').tasks), before);
+  assert.equal(s.request('PUT', `api/tasks/${t.id}`, { target_day: '2028-02-29' }).target_day, '2028-02-29', 'a leap day is a date');
+});
+
+test('target day, deadline and category survive export and import; old data and backups read as null', () => {
+  const s = fresh();
+  const p = s.request('POST', 'api/projects', { name: 'a' });
+  s.request('POST', 'api/tasks', { name: 'x', project_id: p.id, target_day: '2026-12-14', deadline: '2026-12-18', category: 'important, not urgent' });
+  const dump = s.request('GET', 'api/export');
+  const plan = x => [x.target_day, x.deadline, x.category];
+  assert.deepEqual(plan(dump.tasks[0]), ['2026-12-14', '2026-12-18', 'important, not urgent']);
+  const s2 = fresh(); s2.request('POST', 'api/import', dump);
+  assert.deepEqual(plan(s2.request('GET', 'api/state').tasks[0]), ['2026-12-14', '2026-12-18', 'important, not urgent'], 'replace keeps them');
+  const s3 = fresh(); s3.request('POST', 'api/import?mode=merge', dump);
+  assert.deepEqual(plan(s3.request('GET', 'api/state').tasks[0]), ['2026-12-14', '2026-12-18', 'important, not urgent'], 'merge keeps them');
+  for (const k of ['target_day', 'deadline', 'category']) delete dump.tasks[0][k];
+  const s4 = fresh(); s4.request('POST', 'api/import', dump);
+  assert.deepEqual(plan(s4.request('GET', 'api/state').tasks[0]), [null, null, null], 'backup without the fields');
+  for (const b of [{ target_day: '2026-02-30' }, { deadline: 'soon' }, { category: 'later' }])
+    expectStatus(() => fresh().request('POST', 'api/import', { ...dump, tasks: [{ ...dump.tasks[0], ...b }] }), 400);
+  const st = memStorage();
+  st.setItem(KEY, JSON.stringify({ version: VERSION, projects: [{ id: 'p', name: 'a', color: '#000', archived: 0, created: 1 }],
+    tasks: [{ id: 't', project_id: 'p', parent_id: null, name: 'x', completed: 0, created: 1, estimate: null }], records: [] }));
+  assert.deepEqual(plan(createStore(st).request('GET', 'api/state').tasks[0]), [null, null, null], 'stored before these fields existed');
+  const v1 = { version: 1, projects: [{ id: 1, name: 'a' }], tasks: [{ id: 1, project_id: 1, name: 'x' }], records: [] };
+  const s5 = fresh(); s5.request('POST', 'api/import', v1);
+  assert.deepEqual(plan(s5.request('GET', 'api/state').tasks[0]), [null, null, null], 'version 1 backup');
+});

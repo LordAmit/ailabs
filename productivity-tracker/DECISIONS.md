@@ -113,6 +113,14 @@ The generated names contained dots, which zsh and bash cannot export. Default da
 - A running record on a moved task keeps running and moves with it.
 - A move has no undo bar. Moving the task back is the same action.
 
+**A task has an optional target day, deadline and category** (user, 2026-12-11). The user's rules: target day (the date they plan to work on the task) and deadline are a "YYYY-MM-DD" date or none; category is one of "urgent, important", "important, not urgent", "urgent, not important", "not urgent, not important", or none; data and backups written before the change load with all three empty; the MCP tools `create_task` and `update_task` accept the three fields and null clears one, and `get_state` returns them; both apps show and edit them; store.js and the desktop store behave the same. Assumptions made by Claude, open to change:
+- The fields are `target_day`, `deadline` and `category` on the task row, null when unset, and the category is stored as the user's own wording. Stored data and backups stay version 2, the same way `parent_id` and `estimate` were added.
+- A date must be a real calendar date in exactly that form ("2026-02-30", "2026-1-5" and a time are refused). A category must match one of the four exactly, lower case. The store refuses a bad value with 400 on create, update and import; an update with a bad value changes nothing.
+- No rule ties the deadline to the target day; a target day after the deadline is accepted.
+- The fields are in Edit task, under Estimate and above Project. The user then asked (same day) for them in the desktop window's New task and New sub-task too, still optional, with a pasted list giving every new task the same values; the web app was left as it is for now at the user's request.
+- The task row shows them on a line under the name: "Target Mon, Dec 14 · Deadline Fri, Dec 18 · urgent, important". A passed deadline is not marked, and tasks are not sorted or filtered by these fields.
+- The web dialog uses the browser's date input. The desktop window has no date picker in egui without a new dependency, so its date fields are text fields that take YYYY-MM-DD and explain a bad value before saving.
+
 ## Defects found in the generated code, 2026-10-15
 
 Listed for the record; all fixed unless noted.

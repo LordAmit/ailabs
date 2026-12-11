@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::model::*;
 use crate::report;
-use crate::store::{backup_text, RecordPatch, Store, StoreError};
+use crate::store::{backup_text, RecordPatch, Store, StoreError, TaskPlan};
 use crate::taskline::parse_task_line;
 use crate::timeutil::{day_key, fmt_dur, now, parse_time_value};
 
@@ -110,6 +110,9 @@ fn tools() -> Vec<Value> {
     let id = json!({ "type": "string", "description": "A UUID from get_state." });
     let opt_id = json!({ "type": ["string", "null"], "description": "A UUID from get_state, or null for none." });
     let time = json!({ "type": ["integer", "string"], "description": "Unix seconds, \"YYYY-MM-DD HH:MM\" local time, or RFC 3339." });
+    let target_day = json!({ "type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "The day you plan to work on the task, YYYY-MM-DD. null for none." });
+    let deadline = json!({ "type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "The day the task is due, YYYY-MM-DD. null for none." });
+    let category = json!({ "type": ["string", "null"], "enum": [CATEGORIES[0], CATEGORIES[1], CATEGORIES[2], CATEGORIES[3], null], "description": "Urgency and importance. null for none." });
     vec![
         tool("get_state", "Get projects, tasks and the running timer",
             "Lists every project and task (with their ids) and the running record, if any. Projects: archived last, then by name. Tasks: open first, newest first.",
@@ -128,14 +131,16 @@ fn tools() -> Vec<Value> {
         tool("delete_project", "Delete a project", "Deletes the project with all of its tasks and records.",
             json!({ "id": id }), &["id"], false),
         tool("create_task", "Add a task",
-            "Adds a task to a project, or a sub-task under parent_id (at most three levels). A name ending in \"!\" and a length, such as \"Write intro !25 min\", sets the estimate unless estimate is given. Starting a task with an estimate counts down the time left on it.",
-            json!({ "project_id": id, "name": { "type": "string" }, "parent_id": opt_id, "estimate": { "type": ["integer", "null"], "minimum": 1, "maximum": 720, "description": "Minutes." } }),
+            "Adds a task to a project, or a sub-task under parent_id (at most three levels). A name ending in \"!\" and a length, such as \"Write intro !25 min\", sets the estimate unless estimate is given. Starting a task with an estimate counts down the time left on it. target_day, deadline and category are optional.",
+            json!({ "project_id": id, "name": { "type": "string" }, "parent_id": opt_id, "estimate": { "type": ["integer", "null"], "minimum": 1, "maximum": 720, "description": "Minutes." },
+                    "target_day": target_day, "deadline": deadline, "category": category }),
             &["project_id", "name"], false),
-        tool("update_task", "Rename, complete, re-estimate or move a task",
-            "Changes only the fields given. estimate null clears it. project_id moves the task to another project; parent_id moves it under another task of the same project, and null moves it to the top level. A new project_id without parent_id puts the task at the top level of that project. The task's sub-tasks and all their records move with it. A move is refused, and nothing changes, when it would make a fourth level, when the parent is in another project, or when the parent is the task itself or one of its sub-tasks.",
+        tool("update_task", "Rename, complete, re-estimate, plan or move a task",
+            "Changes only the fields given. estimate, target_day, deadline and category null clear them. project_id moves the task to another project; parent_id moves it under another task of the same project, and null moves it to the top level. A new project_id without parent_id puts the task at the top level of that project. The task's sub-tasks and all their records move with it. A move is refused, and nothing changes, when it would make a fourth level, when the parent is in another project, or when the parent is the task itself or one of its sub-tasks.",
             json!({ "id": id, "name": { "type": "string" }, "completed": { "type": "boolean" }, "estimate": { "type": ["integer", "null"], "minimum": 1, "maximum": 720 },
                     "project_id": { "type": "string", "description": "A project's UUID from get_state: the project to move the task to." },
-                    "parent_id": { "type": ["string", "null"], "description": "A task's UUID from get_state: the task to move this one under. null for the top level." } }), &["id"], false),
+                    "parent_id": { "type": ["string", "null"], "description": "A task's UUID from get_state: the task to move this one under. null for the top level." },
+                    "target_day": target_day, "deadline": deadline, "category": category }), &["id"], false),
         tool("delete_task", "Delete a task", "Deletes the task and its sub-tasks. Their records stay, without a task.",
             json!({ "id": id }), &["id"], false),
         tool("start_timer", "Start a timer",
@@ -183,6 +188,20 @@ fn opt_int(a: &Value, k: &str) -> Result<Option<Option<i64>>, StoreError> {
         Some(Value::Null) => Ok(Some(None)),
         Some(v) => v.as_i64().map(|n| Some(Some(n))).ok_or_else(|| bad(format!("{k} must be a whole number"))),
     }
+}
+
+/// A target day, deadline or category argument: `None` when absent, `Some(None)` for null, and
+/// any other value as text, which the store checks and refuses with the field's own message.
+fn opt_plan_field(a: &Value, k: &str) -> Option<Option<String>> {
+    a.get(k).map(|v| match v {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        other => Some(other.to_string()),
+    })
+}
+
+fn plan_args(a: &Value) -> TaskPlan {
+    TaskPlan { target_day: opt_plan_field(a, "target_day"), deadline: opt_plan_field(a, "deadline"), category: opt_plan_field(a, "category") }
 }
 
 /// `None` when absent, `Some(None)` for null, `Some(Some(id))` for a string.
@@ -287,15 +306,16 @@ fn call(store: &mut Store, name: &str, a: &Value) -> Result<Value, StoreError> {
                 Some(e) => e,
                 None => parsed,
             };
-            v(&store.create_task(&name, str_arg(a, "project_id")?, opt_str(a, "parent_id"), estimate)?)
+            v(&store.create_task_with(&name, str_arg(a, "project_id")?, opt_str(a, "parent_id"), estimate, &plan_args(a))?)
         }
-        "update_task" => v(&store.update_task(
+        "update_task" => v(&store.update_task_with(
             str_arg(a, "id")?,
             opt_str(a, "name"),
             a.get("completed").and_then(Value::as_bool),
             opt_int(a, "estimate")?,
             opt_str(a, "project_id"),
             opt_ref(a, "parent_id")?,
+            &plan_args(a),
         )?),
         "delete_task" => {
             store.delete_task(str_arg(a, "id")?)?;
@@ -400,6 +420,39 @@ mod tests {
         // A rename alone leaves the task where it is.
         let out = call(&mut s, "update_task", &json!({ "id": b.id, "name": "b2" })).unwrap();
         assert_eq!((out["name"].as_str(), out["project_id"].as_str(), &out["parent_id"]), (Some("b2"), Some(q.id.as_str()), &Value::Null));
+    }
+
+    #[test]
+    fn create_task_and_update_task_take_target_day_deadline_and_category_and_null_clears() {
+        let mut s = temp_store("plan");
+        let p = s.create_project("P", None).unwrap();
+        for tool_name in ["create_task", "update_task"] {
+            let schema = tools().into_iter().find(|t| t["name"] == tool_name).unwrap();
+            for k in ["target_day", "deadline", "category"] {
+                assert!(schema["inputSchema"]["properties"][k].is_object(), "{tool_name} {k}");
+            }
+        }
+        let out = call(&mut s, "create_task", &json!({ "project_id": p.id, "name": "x", "target_day": "2026-12-14", "deadline": "2026-12-18", "category": "urgent, not important" })).unwrap();
+        assert_eq!((out["target_day"].as_str(), out["deadline"].as_str(), out["category"].as_str()), (Some("2026-12-14"), Some("2026-12-18"), Some("urgent, not important")));
+        let id = out["id"].as_str().unwrap().to_string();
+        let state = call(&mut s, "get_state", &json!({})).unwrap();
+        assert_eq!(state["tasks"][0]["deadline"], "2026-12-18", "get_state returns them");
+        let out = call(&mut s, "update_task", &json!({ "id": id, "deadline": null })).unwrap();
+        assert_eq!((out["target_day"].as_str(), &out["deadline"], out["category"].as_str()), (Some("2026-12-14"), &Value::Null, Some("urgent, not important")));
+        let out = call(&mut s, "update_task", &json!({ "id": id, "target_day": null, "category": null })).unwrap();
+        assert_eq!((&out["target_day"], &out["category"]), (&Value::Null, &Value::Null));
+        let before = s.data().clone();
+        for args in [
+            json!({ "id": id, "name": "y", "target_day": "2026-02-30" }),
+            json!({ "id": id, "name": "y", "deadline": 20261218 }),
+            json!({ "id": id, "name": "y", "category": "urgent" }),
+            json!({ "id": id, "name": "y", "category": true }),
+        ] {
+            assert!(call(&mut s, "update_task", &args).is_err(), "{args}");
+        }
+        assert_eq!(s.data(), &before);
+        assert!(call(&mut s, "create_task", &json!({ "project_id": p.id, "name": "z", "deadline": "tomorrow" })).is_err());
+        assert_eq!(s.data().tasks.len(), 1);
     }
 
     #[test]

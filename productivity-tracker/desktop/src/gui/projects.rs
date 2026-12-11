@@ -264,14 +264,22 @@ impl App {
                                 ui.label(egui::RichText::new(fmt_dur(time as f64)).font(mono(12.0)).color(pal.muted));
                             }
                             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                let mut name = egui::RichText::new(&t.name).color(if done { pal.muted } else { pal.text });
-                                if done {
-                                    name = name.strikethrough();
-                                }
-                                let r = ui.add(egui::Label::new(name).truncate().sense(Sense::click())).on_hover_cursor(CursorIcon::PointingHand);
-                                if r.clicked() {
-                                    self.dialog = Some(Dialog::edit_task(t));
-                                }
+                                // The name, and under it the plan line when the task has a target day, deadline or category.
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    let mut name = egui::RichText::new(&t.name).color(if done { pal.muted } else { pal.text });
+                                    if done {
+                                        name = name.strikethrough();
+                                    }
+                                    let mut r = ui.add(egui::Label::new(name).truncate().sense(Sense::click()));
+                                    if let Some(plan) = plan_text(t) {
+                                        let line = egui::RichText::new(plan.to_uppercase()).font(mono(11.0)).color(pal.muted);
+                                        r |= ui.add(egui::Label::new(line).truncate().sense(Sense::click()));
+                                    }
+                                    if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                        self.dialog = Some(Dialog::edit_task(t));
+                                    }
+                                });
                             });
                         });
                     });

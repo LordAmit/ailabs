@@ -71,6 +71,14 @@ is used up, play starts a stopwatch. The task row shows "15m", "10m left of 15m"
 15m". Edit task has an Estimate field; blank clears it, and a length typed after "!" in the name
 wins over the field. Sub-task time does not count toward a parent's estimate.
 
+## Target day, deadline and category
+
+Edit task has a Target day (the date you plan to work on the task), a Deadline, and a Category:
+"urgent, important", "important, not urgent", "urgent, not important" or "not urgent, not
+important". Each is optional; a blank date or "None" clears it. The task row shows the ones that
+are set on a line under the name. Backups carry them; an older backup imports with all three
+empty.
+
 ## Tour
 
 Settings, Guided tour: eight cards over the Projects view: a welcome, the mode row, a play button,

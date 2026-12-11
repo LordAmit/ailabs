@@ -24,6 +24,24 @@
     if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v > MAX_COUNTDOWN_MINUTES) fail(400, `estimate must be a whole number of minutes, 1 to ${MAX_COUNTDOWN_MINUTES}`);
     return v;
   };
+  // A task's target day and deadline: null or absent means none; anything else must be a real calendar date "YYYY-MM-DD".
+  const asDay = (v, field) => {
+    const m = typeof v === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(v) : null;
+    if (v == null) return null;
+    const d = m ? new Date(Date.UTC(2000, 0, 1)) : null;
+    if (d) d.setUTCFullYear(+m[1], +m[2] - 1, +m[3]);
+    if (!d || d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) fail(400, `${field} must be a date YYYY-MM-DD`);
+    return v;
+  };
+  // A task's category: null or absent means none; anything else must be one of these four, written exactly so.
+  const CATEGORIES = ['urgent, important', 'important, not urgent', 'urgent, not important', 'not urgent, not important'];
+  const asCategory = v => {
+    if (v == null) return null;
+    if (!CATEGORIES.includes(v)) fail(400, `category must be one of ${CATEGORIES.map(c => `"${c}"`).join(', ')}`);
+    return v;
+  };
+  // The three planning fields of a task from a request or backup row; absent fields read as null.
+  const asPlan = b => ({ target_day: asDay(b.target_day, 'target_day'), deadline: asDay(b.deadline, 'deadline'), category: asCategory(b.category) });
   const MAX_TASK_DEPTH = 3;  // a task, a sub-task, a sub-sub-task
   // 1 for a top-level task. Fails on a missing parent or a chain longer than MAX_TASK_DEPTH (which also catches a cycle).
   function taskDepth(tasks, t) {
@@ -99,6 +117,7 @@
       for (const t of data.tasks) {
         if (!('parent_id' in t)) t.parent_id = null;  // saved before sub-tasks existed
         if (!('estimate' in t)) t.estimate = null;    // saved before estimates existed
+        for (const k of ['target_day', 'deadline', 'category']) if (!(k in t)) t[k] = null;  // saved before these existed
       }
       return data;
     }
@@ -136,7 +155,7 @@
       const need = (row, keys) => { for (const k of keys) if (row == null || !(k in row)) fail(400, `import failed: missing ${k}`); };
       const t = now();
       const projects = b.projects.map(p => { need(p, ['id', 'name']); return { id: p.id, name: p.name, color: p.color || '#4f8cff', archived: p.archived ? 1 : 0, created: p.created ?? t }; });
-      const tasks = b.tasks.map(x => { need(x, ['id', 'project_id', 'name']); return { id: x.id, project_id: x.project_id, parent_id: x.parent_id ?? null, name: x.name, completed: x.completed ? 1 : 0, created: x.created ?? t, estimate: asEstimate(x.estimate) }; });
+      const tasks = b.tasks.map(x => { need(x, ['id', 'project_id', 'name']); return { id: x.id, project_id: x.project_id, parent_id: x.parent_id ?? null, name: x.name, completed: x.completed ? 1 : 0, created: x.created ?? t, estimate: asEstimate(x.estimate), ...asPlan(x) }; });
       const records = b.records.map(r => { need(r, ['id', 'project_id', 'start']); return { id: r.id, project_id: r.project_id, task_id: r.task_id ?? null, start: r.start, end: r.end ?? null, planned_end: r.planned_end ?? null }; });
       if (b.version === 1) return reId(projects, tasks, records);
       for (const row of [...projects, ...tasks, ...records]) if (typeof row.id !== 'string' || !row.id) fail(400, 'import failed: version 2 ids must be strings');
@@ -191,17 +210,19 @@
         const name = (b.name || '').trim(), pid = asId(b.project_id), parent_id = asId(b.parent_id);
         if (!name || pid == null) fail(400, 'name and project_id required');
         checkProjectTask(pid);
-        const t = { id: uuid(), project_id: pid, parent_id, name, completed: 0, created: now(), estimate: asEstimate(b.estimate) };
+        const t = { id: uuid(), project_id: pid, parent_id, name, completed: 0, created: now(), estimate: asEstimate(b.estimate), ...asPlan(b) };
         taskDepth(data.tasks, t);
         data.tasks.push(t); return t;
       },
       'PUT api/tasks/:id': (b, id) => {
         const t = find('tasks', id);
         const estimate = 'estimate' in b ? asEstimate(b.estimate) : t.estimate;
+        const plan = asPlan({ target_day: t.target_day, deadline: t.deadline, category: t.category, ...b });  // a field not in b keeps its value
         const move = ('project_id' in b || 'parent_id' in b) ? planMove(t, b) : null;
         t.name = (b.name || t.name).trim() || t.name;
         t.completed = ('completed' in b ? b.completed : t.completed) ? 1 : 0;
         t.estimate = estimate;
+        Object.assign(t, plan);
         if (move) {
           // The sub-tasks go to the same project, and so do the records of every moved task.
           for (const x of data.tasks) if (move.ids.has(x.id)) x.project_id = move.project_id;
@@ -304,7 +325,7 @@
     return { request, reset: () => { data = empty(); save(); } };
   }
 
-  const api = { createStore, parseTaskLine, KEY, VERSION };
+  const api = { createStore, parseTaskLine, CATEGORIES, KEY, VERSION };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ProductivityStore = api;
 })(typeof self !== 'undefined' ? self : this);

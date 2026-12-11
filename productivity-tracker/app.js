@@ -80,6 +80,15 @@ function estimateText(estimate, own) {
   const left = estimate * 60 - own;
   return left > 0 ? `${fmtMin(Math.ceil(left / 60))} left of ${fmtMin(estimate)}` : `over by ${fmtMin(Math.floor(-left / 60))} of ${fmtMin(estimate)}`;
 }
+// "2026-12-14" as "Mon, Dec 14", with the year when it is not this year: the task row's plan line.
+function fmtPlanDay(s) {
+  const [y, m, d] = s.split('-').map(Number), x = new Date(y, m - 1, d);
+  return x.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', ...(y !== new Date().getFullYear() && { year: 'numeric' }) });
+}
+// "Target Mon, Dec 14 · Deadline Fri, Dec 18 · urgent, important", leaving out what is not set; '' when nothing is.
+function planText(t) {
+  return [t.target_day && `Target ${fmtPlanDay(t.target_day)}`, t.deadline && `Deadline ${fmtPlanDay(t.deadline)}`, t.category].filter(Boolean).join(' · ');
+}
 function fmtClock(s) {
   s = Math.max(0, Math.floor(s));
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
@@ -379,7 +388,7 @@ async function renderProjectDetail() {
     const tOn = S.running && S.running.task_id === t.id;
     return `<div class="task d${depth} ${t.completed ? 'done' : ''}" data-id="${t.id}">
       <input type="checkbox" ${t.completed ? 'checked' : ''} data-done="${t.id}">
-      <span class="tname" data-edit="${t.id}">${esc(t.name)}</span>
+      <span class="tname" data-edit="${t.id}">${esc(t.name)}${planText(t) ? `<span class="tplan">${esc(planText(t))}</span>` : ''}</span>
       ${taskTime[t.id] ? `<span class="ttime">${fmtDur(taskTime[t.id])}</span>` : ''}
       ${t.estimate != null ? `<span class="testim" title="Estimate">${estimateText(t.estimate, ownTime[t.id] || 0)}</span>` : ''}
       ${depth < MAX_TASK_DEPTH ? `<button class="linkbtn sub" data-sub="${t.id}" title="Add a sub-task">+ Sub</button>` : ''}
@@ -598,6 +607,9 @@ function openTaskDialog(t, pid, parentId = null) {
     <div class="field"><label>Name</label><input name="name" required autofocus value="${esc(t?.name || '')}">
       <div class="muted" style="font-size:12px;margin-top:4px">End with ! and a length for an estimate, for example "!25 min".${t ? '' : ' Paste several lines to add one task per line.'}</div></div>
     ${t ? `<div class="field"><label>Estimate (minutes)</label><input type="number" name="estimate" min="1" max="720" step="1" placeholder="none" value="${t.estimate ?? ''}"></div>
+    <div class="field"><label>Target day</label><input type="date" name="target_day" value="${t.target_day ?? ''}"></div>
+    <div class="field"><label>Deadline</label><input type="date" name="deadline" value="${t.deadline ?? ''}"></div>
+    <div class="field"><label>Category</label><select name="category"><option value="">None</option>${ProductivityStore.CATEGORIES.map(c => `<option value="${esc(c)}" ${c === t.category ? 'selected' : ''}>${esc(c[0].toUpperCase() + c.slice(1))}</option>`).join('')}</select></div>
     <div class="field"><label>Project</label><select name="project_id" id="taskProj">${projOpts}</select></div>
     <div class="field"><label>Parent task</label><select name="parent_id" id="taskParent"></select></div>` : ''}
     <div class="actions">${t ? '<button class="btn danger" value="delete">Delete</button>' : ''}<button class="btn" value="cancel">Cancel</button><button class="btn primary" value="ok">Save</button></div>`,
@@ -613,7 +625,9 @@ function openTaskDialog(t, pid, parentId = null) {
       if (t) {
         // A length typed after "!" in the name wins over the field; a blank field clears the estimate.
         const field = fd.get('estimate').trim();
-        const body = { name, estimate: estimate ?? (field ? parseInt(field, 10) : null) };
+        // A blank date or "None" clears the field.
+        const body = { name, estimate: estimate ?? (field ? parseInt(field, 10) : null),
+          target_day: fd.get('target_day') || null, deadline: fd.get('deadline') || null, category: fd.get('category') || null };
         const project_id = fd.get('project_id'), parent_id = fd.get('parent_id') || null;
         if (project_id !== t.project_id || parent_id !== (t.parent_id ?? null)) Object.assign(body, { project_id, parent_id });
         await api('PUT', `api/tasks/${t.id}`, body);

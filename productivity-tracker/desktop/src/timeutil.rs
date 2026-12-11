@@ -2,7 +2,7 @@
 
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, TimeZone, Timelike};
 
-use crate::model::Record;
+use crate::model::{Record, Task};
 
 pub fn now() -> i64 {
     chrono::Utc::now().timestamp()
@@ -117,6 +117,29 @@ pub fn estimate_text(estimate: i64, own: i64) -> String {
     } else {
         format!("over by {} of {}", fmt_min(-left / 60), fmt_min(estimate))
     }
+}
+
+/// "2026-12-14" as "Mon, Dec 14", with the year when it is not this year: the task row's plan line.
+pub fn fmt_plan_day(s: &str) -> String {
+    match NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+        Ok(d) if d.year() == today().year() => d.format("%a, %b %-d").to_string(),
+        Ok(d) => d.format("%a, %b %-d, %Y").to_string(),
+        Err(_) => s.to_string(),
+    }
+}
+
+/// "Target Mon, Dec 14 \u{b7} Deadline Fri, Dec 18 \u{b7} urgent, important", leaving out what is not
+/// set; none when nothing is.
+pub fn plan_text(t: &Task) -> Option<String> {
+    let parts: Vec<String> = [
+        t.target_day.as_deref().map(|d| format!("Target {}", fmt_plan_day(d))),
+        t.deadline.as_deref().map(|d| format!("Deadline {}", fmt_plan_day(d))),
+        t.category.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| parts.join(" \u{b7} "))
 }
 
 /// "1:02:03" or "2:03".

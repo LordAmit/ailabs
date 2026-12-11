@@ -8,6 +8,8 @@ pub const MAX_COUNTDOWN_MINUTES: i64 = 720;
 /// A task, a sub-task, a sub-sub-task.
 pub const MAX_TASK_DEPTH: usize = 3;
 pub const DEFAULT_COLOR: &str = "#4f8cff";
+/// The categories a task can have, written exactly so in the data and in backups.
+pub const CATEGORIES: [&str; 4] = ["urgent, important", "important, not urgent", "urgent, not important", "not urgent, not important"];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Project {
@@ -33,6 +35,15 @@ pub struct Task {
     /// Minutes, 1 to 720, or none.
     #[serde(default)]
     pub estimate: Option<i64>,
+    /// The day the task is planned for, "YYYY-MM-DD", or none.
+    #[serde(default)]
+    pub target_day: Option<String>,
+    /// "YYYY-MM-DD", or none.
+    #[serde(default)]
+    pub deadline: Option<String>,
+    /// One of `CATEGORIES`, or none.
+    #[serde(default)]
+    pub category: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

@@ -102,7 +102,7 @@ Tools the server offers:
 | `list_records` | Records in a time range, optionally for one project |
 | `time_report` | Totals for this week, last 7 days, this month, last 30 days or all time, by project and by day |
 | `create_project`, `update_project`, `delete_project` | Add, rename, recolour, archive, delete projects |
-| `create_task`, `update_task`, `delete_task` | Tasks and sub-tasks; `"Write intro !25 min"` sets a 25-minute estimate. `update_task` with `project_id` or `parent_id` moves a task with its sub-tasks and their records |
+| `create_task`, `update_task`, `delete_task` | Tasks and sub-tasks; `"Write intro !25 min"` sets a 25-minute estimate. `update_task` with `project_id` or `parent_id` moves a task with its sub-tasks and their records. Both take `target_day` and `deadline` (`"YYYY-MM-DD"`) and `category` (`"urgent, important"`, `"important, not urgent"`, `"urgent, not important"`, `"not urgent, not important"`); `null` clears one |
 | `start_timer`, `stop_timer` | Stopwatch, or a countdown with `minutes` |
 | `add_record`, `update_record`, `delete_record` | Edit tracked time by hand |
 | `export_backup`, `import_backup` | Web-compatible backups, to or from a file path or inline |

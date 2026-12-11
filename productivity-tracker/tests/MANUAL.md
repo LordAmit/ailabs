@@ -142,6 +142,19 @@ About 15 minutes.
 - [ ] Mark "write intro" done: the estimate line stays
 - [ ] Export, then Import with Replace all: the estimates come back
 
+## Target day, deadline and category
+
+- [ ] Edit task on a task: Target day, Deadline and Category sit under Estimate; Category offers None and the four categories
+- [ ] Set target day to a day this week, deadline to a day next year, category "Urgent, important", Save: the row shows "TARGET <day> · DEADLINE <day>, <year> · URGENT, IMPORTANT" under the name
+- [ ] Clear the target day only, Save: the line keeps the deadline and category
+- [ ] Mark the task done: the name is struck through, the plan line is not
+- [ ] Desktop: type "2026-02-30" as the deadline, Save: a message names Deadline and the YYYY-MM-DD form, and the task is unchanged
+- [ ] Export, then Import with Replace all: the three fields come back; import a backup made before this change: its tasks have no plan line
+- [ ] Clear all three, Save: the plan line is gone
+- [ ] Desktop: + Add task shows Target day, Deadline and Category, all empty; Save with only a name: no plan line
+- [ ] Desktop: + Add task, set a deadline and category, then paste three lines into Name: three tasks, each with the same plan line
+- [ ] Desktop: + Sub on a task: the same three fields; the new sub-task gets the values given
+
 ## Undo
 
 - [ ] Timeline: open a record, Delete; the bar reads "Deleted a 30m record" (or its length); Undo brings it back under the same day

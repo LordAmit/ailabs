@@ -47,6 +47,9 @@ this week and this month, correct mistakes by editing records, and back the data
     far over it is; sub-task time does not count toward a parent's estimate, and a completed task
     keeps the line. Edit task has an Estimate field in minutes; blank clears it. Its Name field
     parses a trailing length the same way, and a length there wins over the field.
+21. I can give a task a target day (the date I plan to work on it), a deadline, and a category:
+    "urgent, important", "important, not urgent", "urgent, not important" or "not urgent, not
+    important". Each is optional and can be cleared. The task row shows the ones that are set.
 
 The app never talks to a server. The archived backend is kept for reference only.
 
@@ -62,7 +65,9 @@ mobile apps, and any network exposure of the server beyond localhost.
 - In project detail, the project's name is shown in Geist Mono under the mode row, above the colored total block.
 - Navigation is a tab row under the title, in this order: Projects, Reports, Timeline, Calendar. Projects is the view shown on load. Each tab has an icon and a label.
 - The New task, New sub-task and Edit task dialogs have a hint under Name that names the "!" form for an estimate; Edit task also has an Estimate (minutes) field with the placeholder "none".
-- Edit task has two lists under Estimate that move the task on Save. Project lists the projects that are not archived, plus the task's own. Parent task lists "None (top level)" and the tasks of the chosen project in tree order, indented, without the task itself, its sub-tasks, and any task under which the move would make a fourth level. Choosing another project resets Parent task to "None (top level)".
+- Edit task has, under Estimate, a Target day and a Deadline date field and a Category list ("None" and the four categories); a blank date or "None" clears the field. The desktop window's date fields are text fields that take YYYY-MM-DD. In the desktop window, New task and New sub-task have the same three optional fields, and a pasted list gives every new task their values; the web app's New task does not have them.
+- In project detail, a task with a target day, deadline or category has a plan line under its name in the small uppercase monospace style: "Target Mon, Dec 14 · Deadline Fri, Dec 18 · urgent, important", leaving out what is not set; a date outside the current year carries the year. A done task's line-through covers the name only.
+- Edit task has two lists under Category that move the task on Save. Project lists the projects that are not archived, plus the task's own. Parent task lists "None (top level)" and the tasks of the chosen project in tree order, indented, without the task itself, its sub-tasks, and any task under which the move would make a fourth level. Choosing another project resets Parent task to "None (top level)".
 - Dialog Cancel and Delete buttons always work, even when a required field is empty.
 - Enter in a dialog field saves (the Save button), never Cancel or Delete.
 - No delete asks for confirmation. A delete happens at once and an undo bar at the bottom of the screen, above the running bar when that is visible, offers Undo for eight seconds. A new delete replaces the offer.
@@ -130,11 +135,12 @@ old.backup.pyserver/  Archived Flask server: app.py, requirements, pytest tests,
 
 ```
 projects: id, name, color, archived 0|1, created epoch
-tasks:    id, project_id, parent_id|null, name, completed 0|1, created epoch, estimate minutes|null
+tasks:    id, project_id, parent_id|null, name, completed 0|1, created epoch, estimate minutes|null,
+          target_day "YYYY-MM-DD"|null, deadline "YYYY-MM-DD"|null, category|null
 records:  id, project_id, task_id|null, start epoch, end epoch|null, planned_end epoch|null
 ```
 
-`parent_id` nests a task under another task of the same project, at most three levels deep. A move changes `project_id` and `parent_id` of the task, `project_id` of its sub-tasks, and `project_id` of every record that points at one of them. Stored data and backups without the field read as top-level tasks. `estimate` is a whole number of minutes, 1 to 720, or null; stored data and backups without it read as null.
+`parent_id` nests a task under another task of the same project, at most three levels deep. A move changes `project_id` and `parent_id` of the task, `project_id` of its sub-tasks, and `project_id` of every record that points at one of them. Stored data and backups without the field read as top-level tasks. `estimate` is a whole number of minutes, 1 to 720, or null; stored data and backups without it read as null. `target_day` and `deadline` are calendar dates written "YYYY-MM-DD", or null. `category` is one of "urgent, important", "important, not urgent", "urgent, not important", "not urgent, not important", written exactly so, or null. Stored data and backups without these three fields read as null.
 
 Ids are UUID strings, so rows made on different devices never collide. Stored as one JSON object
 under the localStorage key `productivity.data` with `version: 2`. Deleting a project removes its
@@ -161,7 +167,7 @@ archived server, kept as the shape of the operations and so its tests still mirr
 |---|---|
 | GET /api/state | projects, tasks, running record, server time |
 | POST, PUT, DELETE /api/projects[/id] | project CRUD |
-| POST, PUT, DELETE /api/tasks[/id] | task CRUD; POST takes optional `parent_id` and `estimate`; PUT takes `estimate` (null clears) and, to move the task, `project_id` and `parent_id` (null is the top level); DELETE removes the subtree |
+| POST, PUT, DELETE /api/tasks[/id] | task CRUD; POST takes optional `parent_id`, `estimate`, `target_day`, `deadline` and `category`; PUT takes `estimate`, `target_day`, `deadline` and `category` (null clears each) and, to move the task, `project_id` and `parent_id` (null is the top level); DELETE removes the subtree |
 | POST /api/timer/start | ends any running record, starts a new one |
 | POST /api/timer/stop | ends the running record, deletes zero-length records |
 | GET /api/records?from=&to= | records overlapping the half-open range |
@@ -179,6 +185,8 @@ which splits "name !length" into `{ name, estimate }`; the dialogs call it. Befo
 request the store closes any running record whose `planned_end` has passed, with
 `end = planned_end`. `PUT api/records/:id` accepts `planned_end`. Import accepts records without it.
 `POST api/import?mode=merge` merges; without the query it replaces. A task whose parent is missing, in another project, deeper than three levels or part of a cycle is rejected with 400, on create and on import.
+
+A `target_day` or `deadline` that is not a real date written "YYYY-MM-DD", or a `category` outside the four, is refused with 400 on create, on update (nothing changes, including the other fields of the same request) and on import. `store.js` exports the four categories as `CATEGORIES`.
 
 `PUT api/tasks/:id` with `project_id` or `parent_id` moves the task with its sub-tasks. With `project_id` of another project and no `parent_id`, the task goes to the top level of that project. The move is refused with 400, and nothing changes, including the other fields of the same request, when the parent is missing, is in another project than the target, is the task itself or one of its sub-tasks, or when the moved tree would pass three levels. An unknown project is 404. Undo after a delete is a merge import of the rows taken before the delete.
 
@@ -241,3 +249,4 @@ theme and accent become `data-theme` and `data-accent` on `<html>`.
 20. A task, a sub-task and a sub-sub-task can be made; a fourth level is refused. Time on the sub-sub-task shows on all three rows. Deleting the top task removes all three, and their records stay with the project.
 21. Deleting a record, a task or a project shows the undo bar; Undo within eight seconds brings back every row, records with their task links included; after eight seconds the bar is gone and the delete stands.
 22. A task with a sub-task and records on each, moved to another project from Edit task, appears there with the sub-task under it, and the records of the two tasks are counted under the new project in Reports. A move that would make a fourth level, put a task under a parent of another project, or put it under its own sub-task is refused and the stored data is the same as before.
+23. A task given a target day, a deadline and a category in Edit task shows all three on its row in both apps and keeps them through export and import; clearing them removes the line. A backup or data file from before these fields opens with all three empty.

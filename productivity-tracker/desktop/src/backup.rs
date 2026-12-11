@@ -73,6 +73,35 @@ pub fn as_estimate(v: Option<&Value>) -> R<Option<i64>> {
     }
 }
 
+/// A target day or deadline: null or absent means none; anything else must be a real calendar
+/// date written "YYYY-MM-DD". `key` names the field in the error.
+pub fn as_day(v: Option<&Value>, key: &str) -> R<Option<String>> {
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if is_day(s) => Ok(Some(s.clone())),
+        _ => fail(400, format!("{key} must be a date YYYY-MM-DD")),
+    }
+}
+
+fn is_day(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b.iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() })
+        && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()
+}
+
+/// A category: null or absent means none; anything else must be one of `CATEGORIES`.
+pub fn as_category(v: Option<&Value>) -> R<Option<String>> {
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if CATEGORIES.contains(&s.as_str()) => Ok(Some(s.clone())),
+        _ => {
+            let list: Vec<String> = CATEGORIES.iter().map(|c| format!("\"{c}\"")).collect();
+            fail(400, format!("category must be one of {}", list.join(", ")))
+        }
+    }
+}
+
 /// Validate a backup and return clean tables with string ids. Version 1 gets fresh ids.
 pub fn normalize_import(b: &Value, now: i64) -> R<Tables> {
     let version = b.get("version").and_then(Value::as_f64);
@@ -118,6 +147,9 @@ pub fn normalize_import(b: &Value, now: i64) -> R<Tables> {
             completed: x.get("completed").map(truthy).unwrap_or(false) as u8,
             created: time(x, "created")?.unwrap_or(now),
             estimate: as_estimate(x.get("estimate"))?,
+            target_day: as_day(x.get("target_day"), "target_day")?,
+            deadline: as_day(x.get("deadline"), "deadline")?,
+            category: as_category(x.get("category"))?,
         });
     }
     let mut records = Vec::with_capacity(rs.len());

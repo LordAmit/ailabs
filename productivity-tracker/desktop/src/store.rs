@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::backup::{self, as_estimate, new_id, task_depth};
+use crate::backup::{self, as_category, as_day, as_estimate, new_id, task_depth};
 use crate::model::*;
 use crate::timeutil::now;
 
@@ -55,6 +55,27 @@ pub struct RecordPatch {
     pub start: Option<i64>,
     pub end: Option<Option<i64>>,
     pub planned_end: Option<Option<i64>>,
+}
+
+/// A task's target day, deadline and category. `None` leaves a field as it is (on create: none);
+/// `Some(None)` clears it.
+#[derive(Default, Clone, Debug)]
+pub struct TaskPlan {
+    pub target_day: Option<Option<String>>,
+    pub deadline: Option<Option<String>>,
+    pub category: Option<Option<String>>,
+}
+
+impl TaskPlan {
+    /// Every given value checked before anything is written; the result has the same structure.
+    fn checked(&self) -> R<TaskPlan> {
+        let text = |v: &Option<String>| v.clone().map(Value::String);
+        Ok(TaskPlan {
+            target_day: self.target_day.as_ref().map(|v| as_day(text(v).as_ref(), "target_day")).transpose()?,
+            deadline: self.deadline.as_ref().map(|v| as_day(text(v).as_ref(), "deadline")).transpose()?,
+            category: self.category.as_ref().map(|v| as_category(text(v).as_ref())).transpose()?,
+        })
+    }
 }
 
 pub struct Store {
@@ -314,7 +335,14 @@ impl Store {
         })
     }
 
+    /// `create_task_with` with no target day, deadline or category. The tests use it.
+    #[cfg(test)]
     pub fn create_task(&mut self, name: &str, project_id: &str, parent_id: Option<&str>, estimate: Option<i64>) -> R<Task> {
+        self.create_task_with(name, project_id, parent_id, estimate, &TaskPlan::default())
+    }
+
+    /// `create_task` with a target day, deadline and category.
+    pub fn create_task_with(&mut self, name: &str, project_id: &str, parent_id: Option<&str>, estimate: Option<i64>, plan: &TaskPlan) -> R<Task> {
         self.run(|d, t| {
             let name = name.trim();
             if name.is_empty() || project_id.is_empty() {
@@ -322,6 +350,7 @@ impl Store {
             }
             check_project_task(d, project_id, None)?;
             let estimate = as_estimate(estimate.map(Value::from).as_ref())?;
+            let plan = plan.checked()?;
             let task = Task {
                 id: new_id(),
                 project_id: project_id.to_string(),
@@ -330,6 +359,9 @@ impl Store {
                 completed: 0,
                 created: t,
                 estimate,
+                target_day: plan.target_day.flatten(),
+                deadline: plan.deadline.flatten(),
+                category: plan.category.flatten(),
             };
             task_depth(&d.tasks, &task)?;
             d.tasks.push(task.clone());
@@ -351,11 +383,28 @@ impl Store {
         project_id: Option<&str>,
         parent_id: Option<Option<&str>>,
     ) -> R<Task> {
+        self.update_task_with(id, name, completed, estimate, project_id, parent_id, &TaskPlan::default())
+    }
+
+    /// `update_task` that also sets or clears the target day, deadline and category. A bad value
+    /// is refused before anything changes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_task_with(
+        &mut self,
+        id: &str,
+        name: Option<&str>,
+        completed: Option<bool>,
+        estimate: Option<Option<i64>>,
+        project_id: Option<&str>,
+        parent_id: Option<Option<&str>>,
+        plan: &TaskPlan,
+    ) -> R<Task> {
         self.run(|d, _| {
             let est = match estimate {
                 Some(e) => Some(as_estimate(e.map(Value::from).as_ref())?),
                 None => None,
             };
+            let plan = plan.checked()?;
             let cur = d.tasks.iter().find(|t| t.id == id).ok_or_else(|| StoreError::new(404, "not found"))?.clone();
             if project_id.is_some() || parent_id.is_some() {
                 let pid = project_id.unwrap_or(&cur.project_id).to_string();
@@ -399,6 +448,15 @@ impl Store {
             }
             if let Some(e) = est {
                 t.estimate = e;
+            }
+            if let Some(v) = plan.target_day {
+                t.target_day = v;
+            }
+            if let Some(v) = plan.deadline {
+                t.deadline = v;
+            }
+            if let Some(v) = plan.category {
+                t.category = v;
             }
             Ok(t.clone())
         })
@@ -567,8 +625,10 @@ mod tests {
             "version": 2, "exported": 1764547200,
             "projects": [{"id": "p1", "name": "Writing", "color": "#5b8cff", "archived": 0, "created": 1764500000}],
             "tasks": [
-                {"id": "t1", "project_id": "p1", "parent_id": null, "name": "Intro", "completed": 0, "created": 1764500001, "estimate": 25},
-                {"id": "t2", "project_id": "p1", "parent_id": "t1", "name": "Outline", "completed": 1, "created": 1764500002, "estimate": null}
+                {"id": "t1", "project_id": "p1", "parent_id": null, "name": "Intro", "completed": 0, "created": 1764500001, "estimate": 25,
+                 "target_day": "2026-12-14", "deadline": "2026-12-18", "category": "urgent, important"},
+                {"id": "t2", "project_id": "p1", "parent_id": "t1", "name": "Outline", "completed": 1, "created": 1764500002, "estimate": null,
+                 "target_day": null, "deadline": null, "category": null}
             ],
             "records": [{"id": "r1", "project_id": "p1", "task_id": "t1", "start": 1764500100, "end": 1764501000, "planned_end": null}]
         });

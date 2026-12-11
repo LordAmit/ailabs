@@ -8,7 +8,7 @@ use super::theme::{self, Pal, ACCENTS, PALETTE, THEMES};
 use super::widgets::*;
 use super::{App, Snap, View};
 use crate::model::*;
-use crate::store::RecordPatch;
+use crate::store::{RecordPatch, TaskPlan};
 use crate::taskline::{parse_task_line, split_task_lines};
 use crate::timeutil::*;
 
@@ -17,7 +17,18 @@ const CONFIRM_TASKS_ABOVE: usize = 5;
 
 pub enum Dialog {
     Project { id: Option<String>, name: String, color: String },
-    Task { id: Option<String>, project_id: String, parent_id: Option<String>, name: String, estimate: String, confirm: Option<Vec<String>> },
+    Task {
+        id: Option<String>,
+        project_id: String,
+        parent_id: Option<String>,
+        name: String,
+        estimate: String,
+        /// "YYYY-MM-DD" as typed; blank is none.
+        target_day: String,
+        deadline: String,
+        category: Option<String>,
+        confirm: Option<Vec<String>>,
+    },
     Record { id: Option<String>, running: bool, original: Option<Record>, project_id: String, task_id: Option<String>, start: String, end: String, error: Option<String> },
     Settings,
     Import { payload: Value },
@@ -31,7 +42,17 @@ impl Dialog {
         Dialog::Project { id: None, name: String::new(), color: PALETTE[snap.projects.len() % PALETTE.len()].to_string() }
     }
     pub fn new_task(project_id: String, parent_id: Option<String>) -> Dialog {
-        Dialog::Task { id: None, project_id, parent_id, name: String::new(), estimate: String::new(), confirm: None }
+        Dialog::Task {
+            id: None,
+            project_id,
+            parent_id,
+            name: String::new(),
+            estimate: String::new(),
+            target_day: String::new(),
+            deadline: String::new(),
+            category: None,
+            confirm: None,
+        }
     }
     pub fn edit_task(t: &Task) -> Dialog {
         Dialog::Task {
@@ -40,6 +61,9 @@ impl Dialog {
             parent_id: t.parent_id.clone(),
             name: t.name.clone(),
             estimate: t.estimate.map(|e| e.to_string()).unwrap_or_default(),
+            target_day: t.target_day.clone().unwrap_or_default(),
+            deadline: t.deadline.clone().unwrap_or_default(),
+            category: t.category.clone(),
             confirm: None,
         }
     }
@@ -91,6 +115,24 @@ fn input(ui: &mut egui::Ui, text: &mut String, id: Option<Id>, hint: &str) -> eg
         te = te.id(id);
     }
     ui.add(te)
+}
+
+/// The task dialog's Target day, Deadline and Category as a store change. A blank date or "None"
+/// is none (on Edit task it clears the field). A date that is not YYYY-MM-DD gives a message
+/// naming the field.
+fn task_plan(target_day: &str, deadline: &str, category: &Option<String>) -> Result<TaskPlan, String> {
+    let day = |label: &str, s: &str| -> Result<Option<Option<String>>, String> {
+        let v = Some(s.trim().to_string()).filter(|s| !s.is_empty());
+        crate::backup::as_day(v.clone().map(Value::String).as_ref(), label).map_err(|e| format!("{}, for example 2026-12-14.", e.message))?;
+        Ok(Some(v))
+    };
+    Ok(TaskPlan { target_day: day("Target day", target_day)?, deadline: day("Deadline", deadline)?, category: Some(category.clone()) })
+}
+
+/// "urgent, important" as "Urgent, important".
+fn capitalized(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
 /// A full-width row of a menu: 16-pixel line icon, text, hairline border.
@@ -164,10 +206,11 @@ impl App {
                 }
             }
         }
-        if let Dialog::Task { id: None, project_id, parent_id, confirm: Some(lines), .. } = &d {
+        if let Dialog::Task { id: None, project_id, parent_id, target_day, deadline, category, confirm: Some(lines), .. } = &d {
             if lines.len() <= CONFIRM_TASKS_ABOVE {
                 let (pid, parent, lines) = (project_id.clone(), parent_id.clone(), lines.clone());
-                self.create_tasks(&pid, parent.as_deref(), &lines);
+                let plan = task_plan(target_day, deadline, category);
+                self.create_tasks(&pid, parent.as_deref(), &lines, plan);
                 return;
             }
         }
@@ -230,7 +273,7 @@ impl App {
                         keep = false;
                     }
                 }
-                Dialog::Task { id, project_id, parent_id, name, estimate, confirm } => {
+                Dialog::Task { id, project_id, parent_id, name, estimate, target_day, deadline, category, confirm } => {
                     if let Some(lines) = confirm.clone() {
                         title(ui, &pal, &format!("Create {} tasks?", lines.len()));
                         for l in lines.iter().take(8) {
@@ -248,7 +291,8 @@ impl App {
                         });
                         if go {
                             let (pid, parent) = (project_id.clone(), parent_id.clone());
-                            self.create_tasks(&pid, parent.as_deref(), &lines);
+                            let plan = task_plan(target_day, deadline, category);
+                            self.create_tasks(&pid, parent.as_deref(), &lines, plan);
                             keep = false;
                         }
                         return;
@@ -270,10 +314,34 @@ impl App {
                         &format!("End with ! and a length for an estimate, for example \"!25 min\".{}", if id.is_none() { " Paste several lines to add one task per line." } else { "" }),
                         12.0,
                     );
-                    if let Some(tid) = id.as_ref() {
+                    if id.is_some() {
                         ui.add_space(8.0);
                         field_label(ui, &pal, "Estimate (minutes)");
                         input(ui, estimate, None, "none");
+                    }
+                    // Optional on New task, New sub-task and Edit task; a pasted list gives every new task these values.
+                    {
+                        ui.add_space(8.0);
+                        field_label(ui, &pal, "Target day");
+                        input(ui, target_day, None, "YYYY-MM-DD, or blank for none");
+                        ui.add_space(8.0);
+                        field_label(ui, &pal, "Deadline");
+                        input(ui, deadline, None, "YYYY-MM-DD, or blank for none");
+                        ui.add_space(8.0);
+                        field_label(ui, &pal, "Category");
+                        let shown = category.as_deref().map(capitalized).unwrap_or("None".into());
+                        egui::ComboBox::from_id_salt("taskCategory").width(ui.available_width() - 8.0).selected_text(shown).show_ui(ui, |ui| {
+                            if ui.selectable_label(category.is_none(), "None").clicked() {
+                                *category = None;
+                            }
+                            for c in CATEGORIES {
+                                if ui.selectable_label(category.as_deref() == Some(c), capitalized(c)).clicked() {
+                                    *category = Some(c.to_string());
+                                }
+                            }
+                        });
+                    }
+                    if let Some(tid) = id.as_ref() {
                         // Project and Parent task move the task on Save.
                         ui.add_space(8.0);
                         field_label(ui, &pal, "Project");
@@ -330,6 +398,13 @@ impl App {
                         keep = false;
                     } else if save && !name.trim().is_empty() {
                         let (n, est) = parse_task_line(name);
+                        let plan = match task_plan(target_day, deadline, category) {
+                            Ok(p) => p,
+                            Err(msg) => {
+                                self.dialog = Some(Dialog::Alert(msg));
+                                return;
+                            }
+                        };
                         let res = match id {
                             Some(id) => {
                                 // A length typed after "!" in the name wins over the field; a blank field clears the estimate.
@@ -347,9 +422,9 @@ impl App {
                                 };
                                 let moved = snap.task(id).is_some_and(|t| t.project_id != *project_id || t.parent_id != *parent_id);
                                 let (to_project, to_parent) = if moved { (Some(project_id.as_str()), Some(parent_id.as_deref())) } else { (None, None) };
-                                self.store.update_task(id, Some(&n), None, Some(e), to_project, to_parent).map(|_| ())
+                                self.store.update_task_with(id, Some(&n), None, Some(e), to_project, to_parent, &plan).map(|_| ())
                             }
-                            None => self.store.create_task(&n, project_id, parent_id.as_deref(), est).map(|_| ()),
+                            None => self.store.create_task_with(&n, project_id, parent_id.as_deref(), est, &plan).map(|_| ()),
                         };
                         self.api(res);
                         keep = false;
@@ -545,10 +620,19 @@ impl App {
         }
     }
 
-    fn create_tasks(&mut self, pid: &str, parent: Option<&str>, lines: &[String]) {
+    /// One task per pasted line, each with the dialog's target day, deadline and category. A bad
+    /// date creates none of them.
+    fn create_tasks(&mut self, pid: &str, parent: Option<&str>, lines: &[String], plan: Result<TaskPlan, String>) {
+        let plan = match plan {
+            Ok(p) => p,
+            Err(msg) => {
+                self.dialog = Some(Dialog::Alert(msg));
+                return;
+            }
+        };
         for line in lines {
             let (n, est) = parse_task_line(line);
-            let r = self.store.create_task(&n, pid, parent, est);
+            let r = self.store.create_task_with(&n, pid, parent, est, &plan);
             if self.api(r).is_none() {
                 break;
             }

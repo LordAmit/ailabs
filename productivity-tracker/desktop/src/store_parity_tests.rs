@@ -1,4 +1,4 @@
-//! The web app's store tests (tests/store.test.mjs in the source project, 38 cases), ported case
+//! The web app's store tests (tests/store.test.mjs in the source project, 41 cases), ported case
 //! by case, so the desktop store keeps the same rules. Cases that pass values the typed Rust API
 //! cannot express (a string for minutes, 2.5 for an estimate) are checked through a JSON import or
 //! left to the MCP server's argument checks; each such spot is noted.
@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{json, Value};
 
-use crate::store::{RecordPatch, Store, StoreError};
+use crate::store::{RecordPatch, Store, StoreError, TaskPlan};
 use crate::taskline::parse_task_line;
 use crate::timeutil::now;
 
@@ -645,4 +645,96 @@ fn remaining_time_is_in_seconds_and_a_running_record_on_the_task_does_not_count_
     s.add_record(&p.id, Some(&t.id), t0, t0 + 45).unwrap();
     let r = s.start_timer(&p.id, Some(&t.id), None).unwrap();
     assert_eq!(r.planned_end, Some(r.start + 15));
+}
+
+// --- target day, deadline and category ---
+
+fn plan(day: Option<&str>, deadline: Option<&str>, category: Option<&str>) -> TaskPlan {
+    let f = |v: Option<&str>| Some(v.map(str::to_string));
+    TaskPlan { target_day: f(day), deadline: f(deadline), category: f(category) }
+}
+
+fn plan_of(t: &crate::model::Task) -> (Option<&str>, Option<&str>, Option<&str>) {
+    (t.target_day.as_deref(), t.deadline.as_deref(), t.category.as_deref())
+}
+
+#[test]
+fn target_day_deadline_and_category_create_update_clear_keep_when_absent() {
+    let mut s = fresh();
+    let p = s.create_project("a", None).unwrap();
+    let plain = s.create_task("y", &p.id, None, None).unwrap();
+    assert_eq!(plan_of(&plain), (None, None, None), "absent means none");
+    let t = s.create_task_with("x", &p.id, None, None, &plan(Some("2026-12-14"), Some("2026-12-18"), Some("urgent, important"))).unwrap();
+    assert_eq!(plan_of(&t), (Some("2026-12-14"), Some("2026-12-18"), Some("urgent, important")));
+    let kept = s.update_task(&t.id, Some("x2"), None, Some(Some(10)), None, None).unwrap();
+    assert_eq!(plan_of(&kept), (Some("2026-12-14"), Some("2026-12-18"), Some("urgent, important")), "update without the fields keeps them");
+    let only = TaskPlan { deadline: Some(Some("2027-01-05".into())), category: Some(Some("not urgent, not important".into())), ..Default::default() };
+    let one = s.update_task_with(&t.id, None, None, None, None, None, &only).unwrap();
+    assert_eq!(plan_of(&one), (Some("2026-12-14"), Some("2027-01-05"), Some("not urgent, not important")), "only the given fields change");
+    let cleared = s.update_task_with(&t.id, None, None, None, None, None, &plan(None, None, None)).unwrap();
+    assert_eq!(plan_of(&cleared), (None, None, None), "null clears");
+    for c in crate::model::CATEGORIES {
+        let set = TaskPlan { category: Some(Some(c.into())), ..Default::default() };
+        assert_eq!(s.update_task_with(&t.id, None, None, None, None, None, &set).unwrap().category.as_deref(), Some(c));
+    }
+    let st = s.state().unwrap();
+    assert_eq!(st.tasks.iter().find(|x| x.id == t.id).unwrap().category.as_deref(), Some("not urgent, not important"), "state returns them");
+}
+
+#[test]
+fn a_bad_target_day_deadline_or_category_is_refused_and_changes_nothing() {
+    let mut s = fresh();
+    let p = s.create_project("a", None).unwrap();
+    let t = s.create_task_with("x", &p.id, None, None, &plan(Some("2026-12-14"), None, None)).unwrap();
+    let before = snapshot(&mut s);
+    let day = |v: &str| TaskPlan { target_day: Some(Some(v.into())), ..Default::default() };
+    let due = |v: &str| TaskPlan { deadline: Some(Some(v.into())), ..Default::default() };
+    let cat = |v: &str| TaskPlan { category: Some(Some(v.into())), ..Default::default() };
+    let bad = [
+        day("2026-02-30"), day("2026-1-5"), day("14/12/2026"), day(""), day("20261214"),
+        due("2026-13-01"), due("2026-12-14T10:00"), due("true"),
+        cat("urgent"), cat("Urgent, important"), cat(""), cat("1"),
+    ];
+    for b in &bad {
+        status(s.create_task_with("z", &p.id, None, None, b), 400);
+        status(s.update_task_with(&t.id, Some("renamed"), Some(true), None, None, None, b), 400);
+    }
+    assert_eq!(snapshot(&mut s), before);
+    assert_eq!(s.update_task_with(&t.id, None, None, None, None, None, &day("2028-02-29")).unwrap().target_day.as_deref(), Some("2028-02-29"), "a leap day is a date");
+}
+
+#[test]
+fn target_day_deadline_and_category_survive_export_and_import_old_data_and_backups_read_as_null() {
+    let mut s = fresh();
+    let p = s.create_project("a", None).unwrap();
+    s.create_task_with("x", &p.id, None, None, &plan(Some("2026-12-14"), Some("2026-12-18"), Some("important, not urgent"))).unwrap();
+    let mut dump = s.export().unwrap();
+    let want = (Some("2026-12-14"), Some("2026-12-18"), Some("important, not urgent"));
+    assert_eq!((dump["tasks"][0]["target_day"].as_str(), dump["tasks"][0]["deadline"].as_str(), dump["tasks"][0]["category"].as_str()), want);
+    let mut s2 = fresh();
+    s2.import(&dump, false).unwrap();
+    assert_eq!(plan_of(&s2.state().unwrap().tasks[0]), want, "replace keeps them");
+    let mut s3 = fresh();
+    s3.import(&dump, true).unwrap();
+    assert_eq!(plan_of(&s3.state().unwrap().tasks[0]), want, "merge keeps them");
+    for k in ["target_day", "deadline", "category"] {
+        dump["tasks"][0].as_object_mut().unwrap().remove(k);
+    }
+    let mut s4 = fresh();
+    s4.import(&dump, false).unwrap();
+    assert_eq!(plan_of(&s4.state().unwrap().tasks[0]), (None, None, None), "backup without the fields");
+    for (k, bad) in [("target_day", "2026-02-30"), ("deadline", "soon"), ("category", "later")] {
+        let mut d = dump.clone();
+        d["tasks"][0][k] = json!(bad);
+        status(fresh().import(&d, false), 400);
+    }
+    // A data file written before these fields existed.
+    let path = temp_path();
+    fs::write(&path, json!({ "version": 2, "projects": [{ "id": "p", "name": "a", "color": "#000", "archived": 0, "created": 1 }],
+        "tasks": [{ "id": "t", "project_id": "p", "parent_id": null, "name": "x", "completed": 0, "created": 1, "estimate": null }], "records": [] }).to_string()).unwrap();
+    assert_eq!(plan_of(&Store::open(path).state().unwrap().tasks[0]), (None, None, None), "stored before these fields existed");
+    let v1 = json!({ "version": 1, "projects": [{ "id": 1, "name": "a" }], "tasks": [{ "id": 1, "project_id": 1, "name": "x" }], "records": [] });
+    let mut s5 = fresh();
+    s5.import(&v1, false).unwrap();
+    assert_eq!(plan_of(&s5.state().unwrap().tasks[0]), (None, None, None), "version 1 backup");
 }

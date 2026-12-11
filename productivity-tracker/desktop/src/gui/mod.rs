@@ -638,7 +638,7 @@ mod tests {
     use super::*;
 
     fn task(id: &str, project: &str, parent: Option<&str>) -> Task {
-        Task { id: id.into(), project_id: project.into(), parent_id: parent.map(str::to_string), name: id.into(), completed: 0, created: 0, estimate: None }
+        Task { id: id.into(), project_id: project.into(), parent_id: parent.map(str::to_string), name: id.into(), completed: 0, created: 0, estimate: None, target_day: None, deadline: None, category: None }
     }
 
     #[test]
