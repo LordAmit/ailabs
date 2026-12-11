@@ -100,6 +100,17 @@ impl Snap {
         }
         out
     }
+    /// Tasks of project `pid` that task `id`, with everything under it, fits under without a fourth
+    /// level: tree order, its own subtree left out.
+    pub fn parent_choices(&self, id: &str, pid: &str) -> Vec<(Task, usize)> {
+        let Some(t) = self.task(id) else { return Vec::new() };
+        let mut own: Vec<String> = self.descendants(id).into_iter().map(|x| x.id).collect();
+        own.push(id.to_string());
+        let home = self.task_tree(&t.project_id);
+        let depth_of = |x: &str| home.iter().find(|(h, _)| h.id == x).map(|(_, d)| *d).unwrap_or(1);
+        let levels = own.iter().map(|x| depth_of(x)).max().unwrap_or(1) + 1 - depth_of(id);
+        self.task_tree(pid).into_iter().filter(|(x, d)| !own.contains(&x.id) && d + levels <= MAX_TASK_DEPTH).collect()
+    }
     /// Records overlapping [from, to).
     pub fn records_in(&self, from: i64, to: i64) -> Vec<Record> {
         self.records.iter().filter(|r| r.start < to && r.end.is_none_or(|e| e > from)).cloned().collect()
@@ -621,3 +632,31 @@ impl eframe::App for App {
 }
 
 use crate::store::running;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task(id: &str, project: &str, parent: Option<&str>) -> Task {
+        Task { id: id.into(), project_id: project.into(), parent_id: parent.map(str::to_string), name: id.into(), completed: 0, created: 0, estimate: None }
+    }
+
+    #[test]
+    fn parent_choices_leave_out_the_own_subtree_and_parents_that_would_make_a_fourth_level() {
+        // P: a > b, x > y > z.  Q: qa > qb.
+        let tasks = vec![
+            task("a", "P", None), task("b", "P", Some("a")),
+            task("x", "P", None), task("y", "P", Some("x")), task("z", "P", Some("y")),
+            task("qa", "Q", None), task("qb", "Q", Some("qa")),
+        ];
+        let snap = Snap { projects: vec![], tasks, running: None, now: 0, records: vec![] };
+        let ids = |id: &str, pid: &str| -> Vec<String> { snap.parent_choices(id, pid).into_iter().map(|(t, _)| t.id).collect() };
+        assert_eq!(ids("a", "P"), ["x"], "a and b fit under x only");
+        assert_eq!(ids("b", "P"), ["a", "x", "y"]);
+        assert_eq!(ids("z", "P"), ["a", "b", "x", "y"]);
+        assert!(ids("x", "P").is_empty(), "three levels fit at the top level only");
+        assert_eq!(ids("a", "Q"), ["qa"]);
+        assert_eq!(ids("b", "Q"), ["qa", "qb"]);
+        assert!(ids("x", "Q").is_empty());
+    }
+}

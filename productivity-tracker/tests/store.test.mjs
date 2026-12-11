@@ -327,6 +327,89 @@ test('merging a snapshot taken before a delete restores the rows by id (undo)', 
   assert.equal(s.request('GET', 'api/records').length, 1);
 });
 
+// --- moving a task: PUT api/tasks/:id with project_id and parent_id ---
+const taskOf = (s, id) => s.request('GET', 'api/state').tasks.find(t => t.id === id);
+const recordOf = (s, id) => s.request('GET', 'api/records').find(r => r.id === id);
+
+test('a task moves to another project with its sub-tasks and all their records', () => {
+  const s = fresh();
+  const { p, a, b, c } = tree(s);
+  const q = s.request('POST', 'api/projects', { name: 'Q' });
+  const other = s.request('POST', 'api/tasks', { name: 'other', project_id: p.id });
+  const ra = s.request('POST', 'api/records', { project_id: p.id, task_id: a.id, start: 100, end: 200 });
+  const rc = s.request('POST', 'api/records', { project_id: p.id, task_id: c.id, start: 300, end: 400 });
+  const rOther = s.request('POST', 'api/records', { project_id: p.id, task_id: other.id, start: 500, end: 600 });
+  const rProject = s.request('POST', 'api/records', { project_id: p.id, start: 700, end: 800 });
+  const live = s.request('POST', 'api/timer/start', { project_id: p.id, task_id: b.id });
+  const moved = s.request('PUT', `api/tasks/${a.id}`, { project_id: q.id });
+  assert.equal(moved.project_id, q.id); assert.equal(moved.parent_id, null);
+  for (const t of [a, b, c]) assert.equal(taskOf(s, t.id).project_id, q.id);
+  assert.equal(taskOf(s, b.id).parent_id, a.id); assert.equal(taskOf(s, c.id).parent_id, b.id);
+  for (const r of [ra, rc, live]) assert.equal(recordOf(s, r.id).project_id, q.id);
+  assert.equal(recordOf(s, rc.id).task_id, c.id);
+  assert.equal(recordOf(s, live.id).end, null);  // the running record keeps running
+  assert.equal(taskOf(s, other.id).project_id, p.id);
+  assert.equal(recordOf(s, rOther.id).project_id, p.id);
+  assert.equal(recordOf(s, rProject.id).project_id, p.id);
+});
+
+test('a task moves under another parent in the same project and back to the top level', () => {
+  const s = fresh();
+  const { p, a, b, c } = tree(s);
+  const x = s.request('POST', 'api/tasks', { name: 'x', project_id: p.id });
+  const r = s.request('POST', 'api/records', { project_id: p.id, task_id: c.id, start: 100, end: 200 });
+  assert.equal(s.request('PUT', `api/tasks/${b.id}`, { parent_id: x.id }).parent_id, x.id);
+  assert.equal(taskOf(s, c.id).parent_id, b.id);  // c stays under b
+  assert.equal(taskOf(s, a.id).parent_id, null);
+  assert.equal(s.request('PUT', `api/tasks/${b.id}`, { parent_id: null }).parent_id, null);
+  assert.deepEqual(recordOf(s, r.id), r);
+  // The same project and parent again: nothing to move, the other fields still apply.
+  const same = s.request('PUT', `api/tasks/${b.id}`, { name: 'b2', project_id: p.id, parent_id: null });
+  assert.equal(same.name, 'b2'); assert.equal(same.parent_id, null);
+});
+
+test('a sub-task moved to another project lands at the top level, or under a given parent of that project', () => {
+  const s = fresh();
+  const { a, b, c } = tree(s);
+  const q = s.request('POST', 'api/projects', { name: 'Q' });
+  const qa = s.request('POST', 'api/tasks', { name: 'qa', project_id: q.id });
+  const top = s.request('PUT', `api/tasks/${c.id}`, { project_id: q.id });
+  assert.equal(top.project_id, q.id); assert.equal(top.parent_id, null);
+  const under = s.request('PUT', `api/tasks/${b.id}`, { project_id: q.id, parent_id: qa.id });
+  assert.equal(under.project_id, q.id); assert.equal(under.parent_id, qa.id);
+  assert.equal(taskOf(s, a.id).parent_id, null);
+});
+
+test('a move that breaks a task rule is refused and changes nothing', () => {
+  const storage = memStorage(), s = createStore(storage);
+  const { p, a, b, c } = tree(s);
+  const x = s.request('POST', 'api/tasks', { name: 'x', project_id: p.id });
+  const y = s.request('POST', 'api/tasks', { name: 'y', project_id: p.id, parent_id: x.id });
+  const q = s.request('POST', 'api/projects', { name: 'Q' });
+  const qa = s.request('POST', 'api/tasks', { name: 'qa', project_id: q.id });
+  const qb = s.request('POST', 'api/tasks', { name: 'qb', project_id: q.id, parent_id: qa.id });
+  s.request('POST', 'api/records', { project_id: p.id, task_id: c.id, start: 100, end: 200 });
+  const before = storage.getItem(KEY);
+  const refused = (id, body, status) => {
+    expectStatus(() => s.request('PUT', `api/tasks/${id}`, { name: 'renamed', completed: true, estimate: 5, ...body }), status);
+    s.request('GET', 'api/state');  // a later request must not save a half-made change either
+    assert.equal(storage.getItem(KEY), before);
+  };
+  refused(a.id, { parent_id: x.id }, 400);                  // a, b, c under x: four levels
+  refused(x.id, { parent_id: b.id }, 400);                  // x, y under b: four levels
+  refused(c.id, { parent_id: c.id }, 400);                  // under itself
+  refused(a.id, { parent_id: b.id }, 400);                  // under its own sub-task
+  refused(a.id, { parent_id: c.id }, 400);                  // under its own sub-sub-task
+  refused(c.id, { parent_id: qa.id }, 400);                 // parent in another project
+  refused(c.id, { project_id: q.id, parent_id: x.id }, 400);  // parent left behind in the old project
+  refused(a.id, { project_id: q.id, parent_id: qa.id }, 400); // a, b, c under qa: four levels
+  refused(x.id, { project_id: q.id, parent_id: qb.id }, 400); // x, y under qb: four levels
+  refused(c.id, { parent_id: 'nope' }, 400);                // unknown parent
+  refused(c.id, { project_id: 'nope' }, 404);               // unknown project
+  refused(c.id, { project_id: null }, 400);
+  refused('nope', { project_id: q.id }, 404);               // unknown task
+});
+
 // --- task estimates ---
 
 test('parseTaskLine splits "name !length" into name and minutes', () => {

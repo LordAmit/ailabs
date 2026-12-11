@@ -102,6 +102,17 @@ The generated names contained dots, which zsh and bash cannot export. Default da
 
 **The menu is called Settings, carries a one-line note, and its rows have icons** (user, 2026-10-22). The dialog heading, the button title and the shortcut list read "Settings". Under the heading, before Theme: "Offline and privacy friendly. Made with ❤️ using Claude." Each row under Data and Help has a muted 16px icon on the left (download, upload, folder-plus, clock-plus, compass, keyboard), drawn into the existing SVG sprite in the same stroke style. The docs call it Settings; "menu" in older entries of this file is the same dialog.
 
+## 2026-12-11
+
+**A task can move to another project and under another parent task** (user, 2026-12-11). The user's rules: the task's sub-tasks and all their records move with it; a move that breaks a task rule (three levels, a parent in another project, a task under its own sub-task) is refused and changes nothing; the MCP tool `update_task` accepts `project_id` and `parent_id`; the control is in the desktop window and the web app; store.js and the desktop store behave the same. This replaces the 2026-10-16 assumption that the parent is fixed when the task is made. Assumptions made by Claude, open to change:
+- The move is part of `PUT api/tasks/:id` (and `update_task`), not a separate operation, because the user named `update_task`. Every check runs before the first field is written, so a refused request leaves the name, the done mark and the estimate as they were too.
+- `project_id` of another project without `parent_id` puts the task at the top level of that project. Refusing it for a sub-task was the alternative; it would make the common case, moving one sub-task out to another project, a two-step request.
+- A `parent_id` in another project without `project_id` is refused and the project is not inferred from the parent, since the user listed "parent in another project" as a refusal.
+- The control is two lists in Edit task, Project and Parent task. The Parent task list leaves out the choices the store would refuse (the task's own subtree, and parents that would make a fourth level), so the refusal is reachable from MCP and from a second tab or window, not from one dialog. Drag and drop on the task rows was not built.
+- Archived projects are not offered as a target in the lists; the store accepts them, as it does for new tasks.
+- A running record on a moved task keeps running and moves with it.
+- A move has no undo bar. Moving the task back is the same action.
+
 ## Defects found in the generated code, 2026-10-15
 
 Listed for the record; all fixed unless noted.

@@ -102,7 +102,7 @@ Tools the server offers:
 | `list_records` | Records in a time range, optionally for one project |
 | `time_report` | Totals for this week, last 7 days, this month, last 30 days or all time, by project and by day |
 | `create_project`, `update_project`, `delete_project` | Add, rename, recolour, archive, delete projects |
-| `create_task`, `update_task`, `delete_task` | Tasks and sub-tasks; `"Write intro !25 min"` sets a 25-minute estimate |
+| `create_task`, `update_task`, `delete_task` | Tasks and sub-tasks; `"Write intro !25 min"` sets a 25-minute estimate. `update_task` with `project_id` or `parent_id` moves a task with its sub-tasks and their records |
 | `start_timer`, `stop_timer` | Stopwatch, or a countdown with `minutes` |
 | `add_record`, `update_record`, `delete_record` | Edit tracked time by hand |
 | `export_backup`, `import_backup` | Web-compatible backups, to or from a file path or inline |
@@ -130,7 +130,7 @@ only, so `fonts/` holds static TTF copies, one per weight the app uses, made fro
 make test       # or: cargo test
 ```
 
-`src/store_parity_tests.rs` ports the web app's store tests (`../tests/store.test.mjs`, 34
+`src/store_parity_tests.rs` ports the web app's store tests (`../tests/store.test.mjs`, 38
 cases) one by one, so both stores follow the same rules. A few more cover a
 web backup round trip and the task-length parser.
 

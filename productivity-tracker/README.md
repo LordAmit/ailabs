@@ -84,6 +84,10 @@ In a project, "+ Sub" on a task row adds a task under it, up to three levels. A 
 its own timer. Each row shows the time of the task and everything under it; reports stay by
 project. Deleting a task deletes its sub-tasks after a confirmation.
 
+Edit task has a Project list and a Parent task list. Choosing another project or another parent
+and saving moves the task; its sub-tasks and all their records move with it. The Parent task list
+leaves out the task's own sub-tasks and any task under which the move would make a fourth level.
+
 ## Tasks from a list
 
 In the New task dialog, paste text with line breaks to add one task per non-empty line. Leading

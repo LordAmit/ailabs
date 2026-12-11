@@ -338,12 +338,58 @@ impl Store {
     }
 
     /// `estimate`: `None` leaves it, `Some(None)` clears it.
-    pub fn update_task(&mut self, id: &str, name: Option<&str>, completed: Option<bool>, estimate: Option<Option<i64>>) -> R<Task> {
+    /// `project_id` and `parent_id` move the task with its sub-tasks and their records; `parent_id`
+    /// `Some(None)` is the top level. A new project without `parent_id` puts the task at that
+    /// project's top level. Fails on an unknown project, a parent that is missing, in another
+    /// project or inside the task's own subtree, and on a fourth level.
+    pub fn update_task(
+        &mut self,
+        id: &str,
+        name: Option<&str>,
+        completed: Option<bool>,
+        estimate: Option<Option<i64>>,
+        project_id: Option<&str>,
+        parent_id: Option<Option<&str>>,
+    ) -> R<Task> {
         self.run(|d, _| {
             let est = match estimate {
                 Some(e) => Some(as_estimate(e.map(Value::from).as_ref())?),
                 None => None,
             };
+            let cur = d.tasks.iter().find(|t| t.id == id).ok_or_else(|| StoreError::new(404, "not found"))?.clone();
+            if project_id.is_some() || parent_id.is_some() {
+                let pid = project_id.unwrap_or(&cur.project_id).to_string();
+                if pid.is_empty() {
+                    return fail(400, "project_id required");
+                }
+                let parent = match parent_id {
+                    Some(p) => p.filter(|p| !p.is_empty()).map(str::to_string),
+                    None if pid == cur.project_id => cur.parent_id.clone(),
+                    None => None,
+                };
+                check_project_task(d, &pid, None)?;
+                let ids = subtree(&d.tasks, id);
+                if parent.as_ref().is_some_and(|p| ids.contains(p)) {
+                    return fail(400, "a task cannot move under itself or its own sub-task");
+                }
+                let mut moved = d.tasks.clone();
+                for x in moved.iter_mut().filter(|x| ids.contains(&x.id)) {
+                    x.project_id = pid.clone();
+                    if x.id == id {
+                        x.parent_id = parent.clone();
+                    }
+                }
+                for x in moved.iter().filter(|x| ids.contains(&x.id)) {
+                    task_depth(&moved, x)?;
+                }
+                d.tasks = moved;
+                // The records of every moved task go to the same project.
+                for r in d.records.iter_mut() {
+                    if r.task_id.as_ref().is_some_and(|x| ids.contains(x)) {
+                        r.project_id = pid.clone();
+                    }
+                }
+            }
             let t = d.tasks.iter_mut().find(|t| t.id == id).ok_or_else(|| StoreError::new(404, "not found"))?;
             if let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) {
                 t.name = n.to_string();

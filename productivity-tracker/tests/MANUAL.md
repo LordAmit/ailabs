@@ -119,6 +119,17 @@ About 15 minutes.
 - [ ] Click "Chapter 2", Delete: all three rows disappear at once, the undo bar reads "Deleted "Chapter 2" and 2 sub-tasks"; Undo brings all three back with their time
 - [ ] Export, then Import with Replace all: the tree comes back as it was
 
+## Move a task
+
+- [ ] Make projects "Thesis" and "Admin". In Thesis: "Chapter 2" with sub-task "Related work" with sub-task "Reading", and a top-level task "Notes". Track a minute on "Reading"
+- [ ] Click "Notes": Edit task shows Project "Thesis" and Parent task "None (top level)"; the Parent task list offers "Chapter 2" and "Related work", not "Reading" and not "Notes"
+- [ ] Choose "Related work", Save: "Notes" is now indented under "Related work"
+- [ ] Click "Chapter 2": the Parent task list offers only "None (top level)"
+- [ ] Choose Project "Admin", Save: the three rows and "Notes" are gone from Thesis; Admin shows the same tree with its time; Reports counts the minute under Admin
+- [ ] Click "Reading" in Admin, choose Parent task "None (top level)", Save: it is a top-level row and keeps its time
+- [ ] Edit a task, change only the name, Save: the task stays where it was
+- [ ] New task and New sub-task have no Project or Parent task list
+
 ## Estimates
 
 - [ ] + Add task, type "write intro !15 min": the row reads "write intro" with "15M" on the right; "draft!25min" (no space) also works

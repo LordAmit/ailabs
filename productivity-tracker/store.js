@@ -114,6 +114,21 @@
       if (tid != null && !data.tasks.some(t => t.id === tid && t.project_id === pid)) fail(400, 'task does not belong to project');
     }
 
+    // Where a PUT with project_id or parent_id puts task t, with every check made before anything changes.
+    // A new project without parent_id puts the task at that project's top level. Fails on an unknown project,
+    // a parent that is missing, in another project or inside the task's own subtree, and on a fourth level.
+    function planMove(t, b) {
+      const project_id = 'project_id' in b ? asId(b.project_id) : t.project_id;
+      if (project_id == null) fail(400, 'project_id required');
+      const parent_id = 'parent_id' in b ? asId(b.parent_id) : (project_id === t.project_id ? t.parent_id : null);
+      checkProjectTask(project_id);
+      const ids = subtree(data.tasks, t.id);
+      if (ids.has(parent_id)) fail(400, 'a task cannot move under itself or its own sub-task');
+      const moved = data.tasks.map(x => !ids.has(x.id) ? x : { ...x, project_id, parent_id: x.id === t.id ? parent_id : x.parent_id });
+      for (const x of moved) if (ids.has(x.id)) taskDepth(moved, x);
+      return { project_id, parent_id, ids };
+    }
+
     // Validate a backup and return clean tables with string ids. Version 1 gets fresh ids.
     function normalizeImport(b) {
       if (!b || (b.version !== 1 && b.version !== 2)) fail(400, 'import failed: expected a version 1 or 2 backup');
@@ -182,9 +197,17 @@
       },
       'PUT api/tasks/:id': (b, id) => {
         const t = find('tasks', id);
+        const estimate = 'estimate' in b ? asEstimate(b.estimate) : t.estimate;
+        const move = ('project_id' in b || 'parent_id' in b) ? planMove(t, b) : null;
         t.name = (b.name || t.name).trim() || t.name;
         t.completed = ('completed' in b ? b.completed : t.completed) ? 1 : 0;
-        if ('estimate' in b) t.estimate = asEstimate(b.estimate);
+        t.estimate = estimate;
+        if (move) {
+          // The sub-tasks go to the same project, and so do the records of every moved task.
+          for (const x of data.tasks) if (move.ids.has(x.id)) x.project_id = move.project_id;
+          for (const r of data.records) if (move.ids.has(r.task_id)) r.project_id = move.project_id;
+          t.parent_id = move.parent_id;
+        }
         return t;
       },
       'DELETE api/tasks/:id': (_b, id) => {

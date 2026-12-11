@@ -18,7 +18,7 @@ this week and this month, correct mistakes by editing records, and back the data
 ### User stories
 
 1. I can create, rename, recolor, archive and delete projects.
-2. I can add optional tasks under a project, rename them, mark them done, delete them. Any delete can be undone for a few seconds from a bar at the bottom of the screen. A task can have sub-tasks, up to three levels. A parent with sub-tasks can have its own timer. The project view shows each task's time with its sub-tasks' time rolled in; reports stay by project. Deleting a task deletes its sub-tasks, and their records keep running under the project only.
+2. I can add optional tasks under a project, rename them, mark them done, delete them. Any delete can be undone for a few seconds from a bar at the bottom of the screen. A task can have sub-tasks, up to three levels. A parent with sub-tasks can have its own timer. The project view shows each task's time with its sub-tasks' time rolled in; reports stay by project. Deleting a task deletes its sub-tasks, and their records keep running under the project only. I can move a task to another project or under another parent task from Edit task; its sub-tasks and all their records move with it.
 3. I can start a timer on a project or on a task. Starting a new timer stops the running one. Only one timer runs at a time.
 4. I can see the running timer on every screen with a live clock and a stop button.
 5. I can see a timeline of records grouped by day with per-day totals, and load earlier days. A record that crosses midnight appears under both days with that day's share.
@@ -62,6 +62,7 @@ mobile apps, and any network exposure of the server beyond localhost.
 - In project detail, the project's name is shown in Geist Mono under the mode row, above the colored total block.
 - Navigation is a tab row under the title, in this order: Projects, Reports, Timeline, Calendar. Projects is the view shown on load. Each tab has an icon and a label.
 - The New task, New sub-task and Edit task dialogs have a hint under Name that names the "!" form for an estimate; Edit task also has an Estimate (minutes) field with the placeholder "none".
+- Edit task has two lists under Estimate that move the task on Save. Project lists the projects that are not archived, plus the task's own. Parent task lists "None (top level)" and the tasks of the chosen project in tree order, indented, without the task itself, its sub-tasks, and any task under which the move would make a fourth level. Choosing another project resets Parent task to "None (top level)".
 - Dialog Cancel and Delete buttons always work, even when a required field is empty.
 - Enter in a dialog field saves (the Save button), never Cancel or Delete.
 - No delete asks for confirmation. A delete happens at once and an undo bar at the bottom of the screen, above the running bar when that is visible, offers Undo for eight seconds. A new delete replaces the offer.
@@ -133,7 +134,7 @@ tasks:    id, project_id, parent_id|null, name, completed 0|1, created epoch, es
 records:  id, project_id, task_id|null, start epoch, end epoch|null, planned_end epoch|null
 ```
 
-`parent_id` nests a task under another task of the same project, at most three levels deep; the parent is set when the task is made and does not change. Stored data and backups without the field read as top-level tasks. `estimate` is a whole number of minutes, 1 to 720, or null; stored data and backups without it read as null.
+`parent_id` nests a task under another task of the same project, at most three levels deep. A move changes `project_id` and `parent_id` of the task, `project_id` of its sub-tasks, and `project_id` of every record that points at one of them. Stored data and backups without the field read as top-level tasks. `estimate` is a whole number of minutes, 1 to 720, or null; stored data and backups without it read as null.
 
 Ids are UUID strings, so rows made on different devices never collide. Stored as one JSON object
 under the localStorage key `productivity.data` with `version: 2`. Deleting a project removes its
@@ -160,7 +161,7 @@ archived server, kept as the shape of the operations and so its tests still mirr
 |---|---|
 | GET /api/state | projects, tasks, running record, server time |
 | POST, PUT, DELETE /api/projects[/id] | project CRUD |
-| POST, PUT, DELETE /api/tasks[/id] | task CRUD; POST takes optional `parent_id` and `estimate`; PUT takes `estimate` (null clears); DELETE removes the subtree |
+| POST, PUT, DELETE /api/tasks[/id] | task CRUD; POST takes optional `parent_id` and `estimate`; PUT takes `estimate` (null clears) and, to move the task, `project_id` and `parent_id` (null is the top level); DELETE removes the subtree |
 | POST /api/timer/start | ends any running record, starts a new one |
 | POST /api/timer/stop | ends the running record, deletes zero-length records |
 | GET /api/records?from=&to= | records overlapping the half-open range |
@@ -177,7 +178,9 @@ task's own ended records, or absent when nothing is left. `store.js` also export
 which splits "name !length" into `{ name, estimate }`; the dialogs call it. Before every
 request the store closes any running record whose `planned_end` has passed, with
 `end = planned_end`. `PUT api/records/:id` accepts `planned_end`. Import accepts records without it.
-`POST api/import?mode=merge` merges; without the query it replaces. A task whose parent is missing, in another project, deeper than three levels or part of a cycle is rejected with 400, on create and on import. Undo after a delete is a merge import of the rows taken before the delete.
+`POST api/import?mode=merge` merges; without the query it replaces. A task whose parent is missing, in another project, deeper than three levels or part of a cycle is rejected with 400, on create and on import.
+
+`PUT api/tasks/:id` with `project_id` or `parent_id` moves the task with its sub-tasks. With `project_id` of another project and no `parent_id`, the task goes to the top level of that project. The move is refused with 400, and nothing changes, including the other fields of the same request, when the parent is missing, is in another project than the target, is the task itself or one of its sub-tasks, or when the moved tree would pass three levels. An unknown project is 404. Undo after a delete is a merge import of the rows taken before the delete.
 
 The frontend calls `api(method, path, body)`, a thin wrapper over `store.request`. No network
 request is made for data.
@@ -237,3 +240,4 @@ theme and accent become `data-theme` and `data-accent` on `<html>`.
 19. Pasting three lines into New task creates three tasks in that order and closes the dialog; pasting one line only fills the field; declining the confirmation for six lines creates nothing.
 20. A task, a sub-task and a sub-sub-task can be made; a fourth level is refused. Time on the sub-sub-task shows on all three rows. Deleting the top task removes all three, and their records stay with the project.
 21. Deleting a record, a task or a project shows the undo bar; Undo within eight seconds brings back every row, records with their task links included; after eight seconds the bar is gone and the delete stands.
+22. A task with a sub-task and records on each, moved to another project from Edit task, appears there with the sub-task under it, and the records of the two tasks are counted under the new project in Reports. A move that would make a fourth level, put a task under a parent of another project, or put it under its own sub-task is refused and the stored data is the same as before.

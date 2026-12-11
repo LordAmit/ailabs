@@ -245,7 +245,7 @@ impl App {
                     ui.horizontal(|ui| {
                         let mut done = t.completed == 1;
                         if ui.checkbox(&mut done, "").changed() {
-                            let r = self.store.update_task(&t.id, None, Some(done), None);
+                            let r = self.store.update_task(&t.id, None, Some(done), None, None, None);
                             self.api(r);
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

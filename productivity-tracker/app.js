@@ -120,6 +120,14 @@ function taskTree(pid) {
 }
 const descendants = id => S.tasks.filter(t => t.parent_id === id).flatMap(c => [c, ...descendants(c.id)]);
 const MAX_TASK_DEPTH = 3;
+// Tasks of project pid that task t, with everything under it, fits under without a fourth level:
+// tree order, t's own subtree left out.
+function parentChoices(t, pid) {
+  const own = new Set([t.id, ...descendants(t.id).map(x => x.id)]);
+  const depths = new Map(taskTree(t.project_id).map(({ t: x, depth }) => [x.id, depth]));
+  const levels = Math.max(...[...own].map(id => depths.get(id))) - depths.get(t.id) + 1;
+  return taskTree(pid).filter(({ t: x, depth }) => !own.has(x.id) && depth + levels <= MAX_TASK_DEPTH);
+}
 const dur = r => (r.end ?? now()) - r.start;
 
 // ---------- data ----------
@@ -580,14 +588,18 @@ function splitTaskLines(text) {
   return lines.length > 1 ? lines : [];
 }
 const CONFIRM_TASKS_ABOVE = 5;
-// t: task to edit, or null to add. parentId: parent of a new sub-task; the parent cannot be changed later.
+// t: task to edit, or null to add. parentId: parent of a new sub-task. Edit task can move the task:
+// its Project and Parent task lists send project_id and parent_id when they differ from the task's.
 function openTaskDialog(t, pid, parentId = null) {
   const parent = parentId ? task(parentId) : null;
+  const projOpts = t ? S.projects.filter(p => !p.archived || p.id === t.project_id).map(p => `<option value="${p.id}" ${p.id === t.project_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('') : '';
   openDialog(`<h2>${t ? 'Edit task' : parent ? 'New sub-task' : 'New task'}</h2>
     ${parent ? `<p class="muted" style="margin:-10px 0 14px">Under ${esc(parent.name)}</p>` : ''}
     <div class="field"><label>Name</label><input name="name" required autofocus value="${esc(t?.name || '')}">
       <div class="muted" style="font-size:12px;margin-top:4px">End with ! and a length for an estimate, for example "!25 min".${t ? '' : ' Paste several lines to add one task per line.'}</div></div>
-    ${t ? `<div class="field"><label>Estimate (minutes)</label><input type="number" name="estimate" min="1" max="720" step="1" placeholder="none" value="${t.estimate ?? ''}"></div>` : ''}
+    ${t ? `<div class="field"><label>Estimate (minutes)</label><input type="number" name="estimate" min="1" max="720" step="1" placeholder="none" value="${t.estimate ?? ''}"></div>
+    <div class="field"><label>Project</label><select name="project_id" id="taskProj">${projOpts}</select></div>
+    <div class="field"><label>Parent task</label><select name="parent_id" id="taskParent"></select></div>` : ''}
     <div class="actions">${t ? '<button class="btn danger" value="delete">Delete</button>' : ''}<button class="btn" value="cancel">Cancel</button><button class="btn primary" value="ok">Save</button></div>`,
     async (fd, action) => {
       if (action === 'delete') {
@@ -601,11 +613,21 @@ function openTaskDialog(t, pid, parentId = null) {
       if (t) {
         // A length typed after "!" in the name wins over the field; a blank field clears the estimate.
         const field = fd.get('estimate').trim();
-        await api('PUT', `api/tasks/${t.id}`, { name, estimate: estimate ?? (field ? parseInt(field, 10) : null) });
+        const body = { name, estimate: estimate ?? (field ? parseInt(field, 10) : null) };
+        const project_id = fd.get('project_id'), parent_id = fd.get('parent_id') || null;
+        if (project_id !== t.project_id || parent_id !== (t.parent_id ?? null)) Object.assign(body, { project_id, parent_id });
+        await api('PUT', `api/tasks/${t.id}`, body);
       } else await api('POST', 'api/tasks', { name, project_id: pid, parent_id: parentId, estimate });
       refresh();
     });
-  if (t) return;
+  if (t) {
+    const fillParents = () => {
+      const p = $('#taskProj').value, current = p === t.project_id ? t.parent_id : null;
+      $('#taskParent').innerHTML = `<option value="">None (top level)</option>` + parentChoices(t, p).map(({ t: x, depth }) => `<option value="${x.id}" ${x.id === current ? 'selected' : ''}>${'\u00a0\u00a0\u00a0'.repeat(depth - 1)}${esc(x.name)}</option>`).join('');
+    };
+    $('#taskProj').onchange = fillParents; fillParents();
+    return;
+  }
   $('input[name=name]', dlg).onpaste = async e => {
     const names = splitTaskLines(e.clipboardData?.getData('text') || '');
     if (!names.length) return;  // one line: the normal paste

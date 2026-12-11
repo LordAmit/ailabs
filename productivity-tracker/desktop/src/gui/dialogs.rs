@@ -270,10 +270,37 @@ impl App {
                         &format!("End with ! and a length for an estimate, for example \"!25 min\".{}", if id.is_none() { " Paste several lines to add one task per line." } else { "" }),
                         12.0,
                     );
-                    if id.is_some() {
+                    if let Some(tid) = id.as_ref() {
                         ui.add_space(8.0);
                         field_label(ui, &pal, "Estimate (minutes)");
                         input(ui, estimate, None, "none");
+                        // Project and Parent task move the task on Save.
+                        ui.add_space(8.0);
+                        field_label(ui, &pal, "Project");
+                        let home = snap.task(tid).map(|t| t.project_id.clone());
+                        let pname = snap.proj(project_id).map(|p| p.name.clone()).unwrap_or_default();
+                        egui::ComboBox::from_id_salt("taskProj").width(ui.available_width() - 8.0).selected_text(pname).show_ui(ui, |ui| {
+                            for p in snap.projects.iter().filter(|p| p.archived == 0 || Some(&p.id) == home.as_ref()) {
+                                if ui.selectable_label(p.id == *project_id, &p.name).clicked() && p.id != *project_id {
+                                    *project_id = p.id.clone();
+                                    *parent_id = None;
+                                }
+                            }
+                        });
+                        ui.add_space(8.0);
+                        field_label(ui, &pal, "Parent task");
+                        let parent_name = parent_id.as_ref().and_then(|p| snap.task(p)).map(|t| t.name.clone()).unwrap_or("None (top level)".into());
+                        egui::ComboBox::from_id_salt("taskParent").width(ui.available_width() - 8.0).selected_text(parent_name).show_ui(ui, |ui| {
+                            if ui.selectable_label(parent_id.is_none(), "None (top level)").clicked() {
+                                *parent_id = None;
+                            }
+                            for (t, depth) in snap.parent_choices(tid, project_id) {
+                                let label = format!("{}{}", "\u{a0}\u{a0}\u{a0}".repeat(depth - 1), t.name);
+                                if ui.selectable_label(parent_id.as_deref() == Some(t.id.as_str()), label).clicked() {
+                                    *parent_id = Some(t.id.clone());
+                                }
+                            }
+                        });
                     }
                     let (mut save, mut delete) = (enter, false);
                     ui.add_space(14.0);
@@ -318,7 +345,9 @@ impl App {
                                         }
                                     },
                                 };
-                                self.store.update_task(id, Some(&n), None, Some(e)).map(|_| ())
+                                let moved = snap.task(id).is_some_and(|t| t.project_id != *project_id || t.parent_id != *parent_id);
+                                let (to_project, to_parent) = if moved { (Some(project_id.as_str()), Some(parent_id.as_deref())) } else { (None, None) };
+                                self.store.update_task(id, Some(&n), None, Some(e), to_project, to_parent).map(|_| ())
                             }
                             None => self.store.create_task(&n, project_id, parent_id.as_deref(), est).map(|_| ()),
                         };

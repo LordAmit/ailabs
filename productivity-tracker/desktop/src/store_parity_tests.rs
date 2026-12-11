@@ -1,4 +1,4 @@
-//! The web app's store tests (tests/store.test.mjs in the source project, 34 cases), ported case
+//! The web app's store tests (tests/store.test.mjs in the source project, 38 cases), ported case
 //! by case, so the desktop store keeps the same rules. Cases that pass values the typed Rust API
 //! cannot express (a string for minutes, 2.5 for an estimate) are checked through a JSON import or
 //! left to the MCP server's argument checks; each such spot is noted.
@@ -435,6 +435,106 @@ fn merging_a_snapshot_taken_before_a_delete_restores_the_rows_by_id() {
     assert_eq!(all_records(&mut s).len(), 1);
 }
 
+// --- moving a task: update_task with project_id and parent_id ---
+
+fn task_of(s: &mut Store, id: &str) -> crate::model::Task {
+    s.state().unwrap().tasks.into_iter().find(|t| t.id == id).unwrap()
+}
+
+fn record_of(s: &mut Store, id: &str) -> crate::model::Record {
+    all_records(s).into_iter().find(|r| r.id == id).unwrap()
+}
+
+#[test]
+fn a_task_moves_to_another_project_with_its_sub_tasks_and_all_their_records() {
+    let mut s = fresh();
+    let t = tree(&mut s);
+    let q = s.create_project("Q", None).unwrap();
+    let other = s.create_task("other", &t.p.id, None, None).unwrap();
+    let ra = s.add_record(&t.p.id, Some(&t.a.id), 100, 200).unwrap();
+    let rc = s.add_record(&t.p.id, Some(&t.c.id), 300, 400).unwrap();
+    let r_other = s.add_record(&t.p.id, Some(&other.id), 500, 600).unwrap();
+    let r_project = s.add_record(&t.p.id, None, 700, 800).unwrap();
+    let live = s.start_timer(&t.p.id, Some(&t.b.id), None).unwrap();
+    let moved = s.update_task(&t.a.id, None, None, None, Some(&q.id), None).unwrap();
+    assert_eq!((moved.project_id.as_str(), moved.parent_id), (q.id.as_str(), None));
+    for id in [&t.a.id, &t.b.id, &t.c.id] {
+        assert_eq!(task_of(&mut s, id).project_id, q.id);
+    }
+    assert_eq!(task_of(&mut s, &t.b.id).parent_id.as_deref(), Some(t.a.id.as_str()));
+    assert_eq!(task_of(&mut s, &t.c.id).parent_id.as_deref(), Some(t.b.id.as_str()));
+    for id in [&ra.id, &rc.id, &live.id] {
+        assert_eq!(record_of(&mut s, id).project_id, q.id);
+    }
+    assert_eq!(record_of(&mut s, &rc.id).task_id.as_deref(), Some(t.c.id.as_str()));
+    assert_eq!(record_of(&mut s, &live.id).end, None, "the running record keeps running");
+    assert_eq!(task_of(&mut s, &other.id).project_id, t.p.id);
+    assert_eq!(record_of(&mut s, &r_other.id).project_id, t.p.id);
+    assert_eq!(record_of(&mut s, &r_project.id).project_id, t.p.id);
+}
+
+#[test]
+fn a_task_moves_under_another_parent_in_the_same_project_and_back_to_the_top_level() {
+    let mut s = fresh();
+    let t = tree(&mut s);
+    let x = s.create_task("x", &t.p.id, None, None).unwrap();
+    let r = s.add_record(&t.p.id, Some(&t.c.id), 100, 200).unwrap();
+    assert_eq!(s.update_task(&t.b.id, None, None, None, None, Some(Some(&x.id))).unwrap().parent_id.as_deref(), Some(x.id.as_str()));
+    assert_eq!(task_of(&mut s, &t.c.id).parent_id.as_deref(), Some(t.b.id.as_str()), "c stays under b");
+    assert_eq!(task_of(&mut s, &t.a.id).parent_id, None);
+    assert_eq!(s.update_task(&t.b.id, None, None, None, None, Some(None)).unwrap().parent_id, None);
+    assert_eq!(record_of(&mut s, &r.id), r);
+    // The same project and parent again: nothing to move, the other fields still apply.
+    let same = s.update_task(&t.b.id, Some("b2"), None, None, Some(&t.p.id), Some(None)).unwrap();
+    assert_eq!((same.name.as_str(), same.parent_id), ("b2", None));
+}
+
+#[test]
+fn a_sub_task_moved_to_another_project_lands_at_the_top_level_or_under_a_given_parent_of_that_project() {
+    let mut s = fresh();
+    let t = tree(&mut s);
+    let q = s.create_project("Q", None).unwrap();
+    let qa = s.create_task("qa", &q.id, None, None).unwrap();
+    let top = s.update_task(&t.c.id, None, None, None, Some(&q.id), None).unwrap();
+    assert_eq!((top.project_id.as_str(), top.parent_id), (q.id.as_str(), None));
+    let under = s.update_task(&t.b.id, None, None, None, Some(&q.id), Some(Some(&qa.id))).unwrap();
+    assert_eq!((under.project_id.as_str(), under.parent_id.as_deref()), (q.id.as_str(), Some(qa.id.as_str())));
+    assert_eq!(task_of(&mut s, &t.a.id).parent_id, None);
+}
+
+#[test]
+fn a_move_that_breaks_a_task_rule_is_refused_and_changes_nothing() {
+    let path = temp_path();
+    let mut s = Store::open(path.clone());
+    let t = tree(&mut s);
+    let x = s.create_task("x", &t.p.id, None, None).unwrap();
+    s.create_task("y", &t.p.id, Some(&x.id), None).unwrap();
+    let q = s.create_project("Q", None).unwrap();
+    let qa = s.create_task("qa", &q.id, None, None).unwrap();
+    let qb = s.create_task("qb", &q.id, Some(&qa.id), None).unwrap();
+    s.add_record(&t.p.id, Some(&t.c.id), 100, 200).unwrap();
+    let before = fs::read_to_string(&path).unwrap();
+    let mut refused = |id: &str, project: Option<&str>, parent: Option<Option<&str>>, want: u16| {
+        status(s.update_task(id, Some("renamed"), Some(true), Some(Some(5)), project, parent), want);
+        s.state().unwrap(); // a later request must not save a half-made change either
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    };
+    let (a, b, c) = (t.a.id.as_str(), t.b.id.as_str(), t.c.id.as_str());
+    refused(a, None, Some(Some(&x.id)), 400); // a, b, c under x: four levels
+    refused(&x.id, None, Some(Some(b)), 400); // x, y under b: four levels
+    refused(c, None, Some(Some(c)), 400); // under itself
+    refused(a, None, Some(Some(b)), 400); // under its own sub-task
+    refused(a, None, Some(Some(c)), 400); // under its own sub-sub-task
+    refused(c, None, Some(Some(&qa.id)), 400); // parent in another project
+    refused(c, Some(&q.id), Some(Some(&x.id)), 400); // parent left behind in the old project
+    refused(a, Some(&q.id), Some(Some(&qa.id)), 400); // a, b, c under qa: four levels
+    refused(&x.id, Some(&q.id), Some(Some(&qb.id)), 400); // x, y under qb: four levels
+    refused(c, None, Some(Some("nope")), 400); // unknown parent
+    refused(c, Some("nope"), None, 404); // unknown project
+    refused(c, Some(""), None, 400); // project_id null cannot reach the typed API; empty is refused the same way
+    refused("nope", Some(&q.id), None, 404); // unknown task
+}
+
 // --- task estimates ---
 
 #[test]
@@ -471,12 +571,12 @@ fn task_estimate_create_update_clear_bad_values_rejected() {
     let t = s.create_task("x", &p.id, None, Some(15)).unwrap();
     assert_eq!(t.estimate, Some(15));
     assert_eq!(s.create_task("y", &p.id, None, None).unwrap().estimate, None, "absent means none");
-    assert_eq!(s.update_task(&t.id, Some("x2"), None, None).unwrap().estimate, Some(15), "update without the field keeps it");
-    assert_eq!(s.update_task(&t.id, None, None, Some(Some(25))).unwrap().estimate, Some(25));
-    assert_eq!(s.update_task(&t.id, None, None, Some(None)).unwrap().estimate, None, "null clears");
+    assert_eq!(s.update_task(&t.id, Some("x2"), None, None, None, None).unwrap().estimate, Some(15), "update without the field keeps it");
+    assert_eq!(s.update_task(&t.id, None, None, Some(Some(25)), None, None).unwrap().estimate, Some(25));
+    assert_eq!(s.update_task(&t.id, None, None, Some(None), None, None).unwrap().estimate, None, "null clears");
     for bad in [0, 721] {
         status(s.create_task("z", &p.id, None, Some(bad)), 400);
-        status(s.update_task(&t.id, Some("z"), None, Some(Some(bad))), 400);
+        status(s.update_task(&t.id, Some("z"), None, Some(Some(bad)), None, None), 400);
     }
     // 2.5 and "abc" cannot reach the typed API; through a backup they are rejected the same way.
     for bad in [json!(2.5), json!("abc")] {

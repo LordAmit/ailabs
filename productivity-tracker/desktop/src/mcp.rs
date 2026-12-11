@@ -131,8 +131,11 @@ fn tools() -> Vec<Value> {
             "Adds a task to a project, or a sub-task under parent_id (at most three levels). A name ending in \"!\" and a length, such as \"Write intro !25 min\", sets the estimate unless estimate is given. Starting a task with an estimate counts down the time left on it.",
             json!({ "project_id": id, "name": { "type": "string" }, "parent_id": opt_id, "estimate": { "type": ["integer", "null"], "minimum": 1, "maximum": 720, "description": "Minutes." } }),
             &["project_id", "name"], false),
-        tool("update_task", "Rename, complete or re-estimate a task", "Changes only the fields given. estimate null clears it.",
-            json!({ "id": id, "name": { "type": "string" }, "completed": { "type": "boolean" }, "estimate": { "type": ["integer", "null"], "minimum": 1, "maximum": 720 } }), &["id"], false),
+        tool("update_task", "Rename, complete, re-estimate or move a task",
+            "Changes only the fields given. estimate null clears it. project_id moves the task to another project; parent_id moves it under another task of the same project, and null moves it to the top level. A new project_id without parent_id puts the task at the top level of that project. The task's sub-tasks and all their records move with it. A move is refused, and nothing changes, when it would make a fourth level, when the parent is in another project, or when the parent is the task itself or one of its sub-tasks.",
+            json!({ "id": id, "name": { "type": "string" }, "completed": { "type": "boolean" }, "estimate": { "type": ["integer", "null"], "minimum": 1, "maximum": 720 },
+                    "project_id": { "type": "string", "description": "A project's UUID from get_state: the project to move the task to." },
+                    "parent_id": { "type": ["string", "null"], "description": "A task's UUID from get_state: the task to move this one under. null for the top level." } }), &["id"], false),
         tool("delete_task", "Delete a task", "Deletes the task and its sub-tasks. Their records stay, without a task.",
             json!({ "id": id }), &["id"], false),
         tool("start_timer", "Start a timer",
@@ -179,6 +182,15 @@ fn opt_int(a: &Value, k: &str) -> Result<Option<Option<i64>>, StoreError> {
         None => Ok(None),
         Some(Value::Null) => Ok(Some(None)),
         Some(v) => v.as_i64().map(|n| Some(Some(n))).ok_or_else(|| bad(format!("{k} must be a whole number"))),
+    }
+}
+
+/// `None` when absent, `Some(None)` for null, `Some(Some(id))` for a string.
+fn opt_ref<'a>(a: &'a Value, k: &str) -> Result<Option<Option<&'a str>>, StoreError> {
+    match a.get(k) {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(v) => v.as_str().map(|s| Some(Some(s))).ok_or_else(|| bad(format!("{k} must be a string or null"))),
     }
 }
 
@@ -282,6 +294,8 @@ fn call(store: &mut Store, name: &str, a: &Value) -> Result<Value, StoreError> {
             opt_str(a, "name"),
             a.get("completed").and_then(Value::as_bool),
             opt_int(a, "estimate")?,
+            opt_str(a, "project_id"),
+            opt_ref(a, "parent_id")?,
         )?),
         "delete_task" => {
             store.delete_task(str_arg(a, "id")?)?;
@@ -350,4 +364,61 @@ fn count(b: &Value, k: &str) -> usize {
 
 fn v<T: serde::Serialize>(x: &T) -> Value {
     serde_json::to_value(x).expect("JSON serializes")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_store(name: &str) -> Store {
+        let dir = std::env::temp_dir().join(format!("pt-mcp-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Store::open(dir.join("data.json"))
+    }
+
+    #[test]
+    fn update_task_moves_a_task_by_project_id_and_parent_id() {
+        let mut s = temp_store("move");
+        let p = s.create_project("P", None).unwrap();
+        let q = s.create_project("Q", None).unwrap();
+        let a = s.create_task("a", &p.id, None, None).unwrap();
+        let b = s.create_task("b", &p.id, Some(&a.id), None).unwrap();
+        let qa = s.create_task("qa", &q.id, None, None).unwrap();
+        let r = s.add_record(&p.id, Some(&b.id), 100, 200).unwrap();
+
+        let schema = tools().into_iter().find(|t| t["name"] == "update_task").unwrap();
+        assert!(schema["inputSchema"]["properties"]["project_id"].is_object());
+        assert!(schema["inputSchema"]["properties"]["parent_id"].is_object());
+
+        let out = call(&mut s, "update_task", &json!({ "id": a.id, "project_id": q.id, "parent_id": qa.id })).unwrap();
+        assert_eq!((out["project_id"].as_str(), out["parent_id"].as_str()), (Some(q.id.as_str()), Some(qa.id.as_str())));
+        assert_eq!(s.data().tasks.iter().find(|t| t.id == b.id).unwrap().project_id, q.id);
+        assert_eq!(s.data().records.iter().find(|x| x.id == r.id).unwrap().project_id, q.id);
+
+        let out = call(&mut s, "update_task", &json!({ "id": b.id, "parent_id": null })).unwrap();
+        assert_eq!(out["parent_id"], Value::Null);
+        // A rename alone leaves the task where it is.
+        let out = call(&mut s, "update_task", &json!({ "id": b.id, "name": "b2" })).unwrap();
+        assert_eq!((out["name"].as_str(), out["project_id"].as_str(), &out["parent_id"]), (Some("b2"), Some(q.id.as_str()), &Value::Null));
+    }
+
+    #[test]
+    fn update_task_refuses_a_bad_move_and_leaves_the_data_as_it_was() {
+        let mut s = temp_store("refuse");
+        let p = s.create_project("P", None).unwrap();
+        let q = s.create_project("Q", None).unwrap();
+        let a = s.create_task("a", &p.id, None, None).unwrap();
+        let b = s.create_task("b", &p.id, Some(&a.id), None).unwrap();
+        let qa = s.create_task("qa", &q.id, None, None).unwrap();
+        let before = s.data().clone();
+        for args in [
+            json!({ "id": a.id, "name": "x", "parent_id": b.id }),
+            json!({ "id": b.id, "name": "x", "parent_id": qa.id }),
+            json!({ "id": b.id, "name": "x", "project_id": "nope" }),
+            json!({ "id": b.id, "name": "x", "parent_id": 7 }),
+        ] {
+            assert!(call(&mut s, "update_task", &args).is_err(), "{args}");
+            assert_eq!(s.data(), &before);
+        }
+    }
 }
